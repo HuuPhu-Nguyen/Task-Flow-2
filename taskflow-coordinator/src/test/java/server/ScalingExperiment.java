@@ -4,17 +4,12 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.rabbitmq.client.AMQP;
-import com.rabbitmq.client.Channel;
-import com.rabbitmq.client.Connection;
-import com.rabbitmq.client.ConnectionFactory;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.utility.DockerImageName;
 import protocol.JobResultMessage;
 import protocol.JobSubmitMessage;
 import protocol.PongMessage;
-import protocol.TaskAssignMessage;
 import server.db.BrokerOutboxStore;
 import server.db.DatabaseManager;
 import server.model.MessageEnvelope;
@@ -26,17 +21,13 @@ import server.registry.PeerRegistryRecord;
 import server.scaling.ScalingExperimentConfig;
 import server.scaling.ScalingMetrics;
 import server.scaling.ScalingWorkerProcessMain;
-import server.scheduler.BrokerOutboxPublisher;
 import server.scheduler.SchedulerConfig;
 import server.scheduler.SchedulerMailbox;
-import server.scheduler.SchedulerOutput;
 import server.scheduler.TaskScheduler;
 import transport.InboundTransportMessage;
 import transport.OutboundTransportMessage;
 import transport.TransportRoute;
-import transport.rabbitmq.RabbitMqMessageCodec;
 import transport.rabbitmq.RabbitMqRecoveryPolicy;
-import transport.rabbitmq.RabbitMqTopology;
 import transport.rabbitmq.RabbitMqTransport;
 import transport.rabbitmq.RabbitMqTransportConfig;
 
@@ -60,7 +51,6 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -887,7 +877,7 @@ public class ScalingExperiment {
                             "workerJvmXms=32m",
                             "workerJvmXmx=128m",
                             "assignmentPublisher="
-                                    + "predeclared-route-persistent-confirmed"
+                                    + "shipped-mandatory-confirmed"
                     )
             );
         }
@@ -1008,7 +998,6 @@ public class ScalingExperiment {
             private Thread schedulerThread;
             private RabbitMqOutboxReplayer outboxReplayer;
             private SchedulerMailbox.BrokerIngress ingress;
-            private FastAssignmentPublisher assignmentPublisher;
             private boolean closed;
 
             private void start() throws Exception {
@@ -1027,10 +1016,8 @@ public class ScalingExperiment {
                 BlockingQueue<MessageEnvelope> mailbox =
                         SchedulerMailbox.create(schedulerConfig);
                 ingress = SchedulerMailbox.brokerIngress(mailbox);
-                assignmentPublisher = new FastAssignmentPublisher();
-                ScalingSchedulerOutput output = new ScalingSchedulerOutput(
-                        new RabbitMqSchedulerOutput(transport)
-                );
+                RabbitMqSchedulerOutput output =
+                        new RabbitMqSchedulerOutput(transport);
                 scheduler = new TaskScheduler(
                         mailbox,
                         registry,
@@ -1121,157 +1108,8 @@ public class ScalingExperiment {
                 if (transport != null) {
                     transport.close();
                 }
-                if (assignmentPublisher != null) {
-                    assignmentPublisher.close();
-                }
                 if (database != null) {
                     database.close();
-                }
-            }
-
-            private final class ScalingSchedulerOutput
-                    implements SchedulerOutput, BrokerOutboxPublisher {
-                private final RabbitMqSchedulerOutput delegate;
-
-                private ScalingSchedulerOutput(
-                        RabbitMqSchedulerOutput delegate
-                ) {
-                    this.delegate = delegate;
-                }
-
-                @Override
-                public void sendTask(
-                        PeerInfo peer,
-                        TaskAssignMessage message
-                ) throws Exception {
-                    assertTrue(assignmentPublisher.publish(
-                            delegate.taskAssignmentOutboxMessage(peer, message)
-                    ));
-                }
-
-                @Override
-                public boolean sendJobResult(
-                        String requesterNodeId,
-                        JobResultMessage message
-                ) throws Exception {
-                    return delegate.sendJobResult(requesterNodeId, message);
-                }
-
-                @Override
-                public BrokerOutboxStore.OutboxMessage
-                taskAssignmentOutboxMessage(
-                        PeerInfo peer,
-                        TaskAssignMessage message
-                ) {
-                    return delegate.taskAssignmentOutboxMessage(peer, message);
-                }
-
-                @Override
-                public BrokerOutboxStore.OutboxMessage jobResultOutboxMessage(
-                        String requesterNodeId,
-                        JobResultMessage message
-                ) {
-                    return delegate.jobResultOutboxMessage(
-                            requesterNodeId,
-                            message
-                    );
-                }
-
-                @Override
-                public boolean publishOutbox(
-                        BrokerOutboxStore.OutboxRecord record
-                ) throws Exception {
-                    if (record.message().route()
-                            == TransportRoute.TASK_ASSIGN) {
-                        return assignmentPublisher.publish(record.message());
-                    }
-                    return delegate.publishOutbox(record);
-                }
-            }
-        }
-
-        private final class FastAssignmentPublisher implements AutoCloseable {
-            private final Connection connection;
-            private final Channel channel;
-            private final RabbitMqMessageCodec codec =
-                    new RabbitMqMessageCodec();
-            private final RabbitMqTopology topology =
-                    new RabbitMqTopology(transportConfig);
-
-            private FastAssignmentPublisher() throws Exception {
-                connection = connectionFactory(transportConfig).newConnection();
-                channel = connection.createChannel();
-                channel.confirmSelect();
-            }
-
-            private synchronized boolean publish(
-                    BrokerOutboxStore.OutboxMessage message
-            ) throws Exception {
-                if (message.route() != TransportRoute.TASK_ASSIGN) {
-                    throw new IllegalArgumentException(
-                            "Fast assignment publisher only accepts TASK_ASSIGN."
-                    );
-                }
-                String routingKey = topology.peerRoutingKey(
-                        message.route(),
-                        message.peerNodeId()
-                );
-                String messageId = UUID.randomUUID().toString();
-                AMQP.BasicProperties properties =
-                        new AMQP.BasicProperties.Builder()
-                                .messageId(messageId)
-                                .contentType("application/json")
-                                .contentEncoding(StandardCharsets.UTF_8.name())
-                                .deliveryMode(2)
-                                .timestamp(new Date())
-                                .headers(Map.of(
-                                        "x-taskflow-delivery-attempt",
-                                        1,
-                                        "x-taskflow-original-routing-key",
-                                        routingKey,
-                                        "x-taskflow-original-exchange",
-                                        topology.exchangeName(),
-                                        "x-taskflow-original-message-id",
-                                        messageId
-                                ))
-                                .build();
-                channel.basicPublish(
-                        topology.exchangeName(),
-                        routingKey,
-                        false,
-                        properties,
-                        codec.encode(new OutboundTransportMessage(
-                                message.route(),
-                                message.fromNodeId(),
-                                message.message()
-                        ))
-                );
-                return channel.waitForConfirms(
-                        transportConfig.publisherConfirmTimeoutMillis()
-                );
-            }
-
-            @Override
-            public void close() throws Exception {
-                Throwable failure = null;
-                try {
-                    channel.close();
-                } catch (Throwable throwable) {
-                    failure = throwable;
-                }
-                try {
-                    connection.close();
-                } catch (Throwable throwable) {
-                    failure = merge(failure, throwable);
-                }
-                if (failure != null) {
-                    if (failure instanceof Exception exception) {
-                        throw exception;
-                    }
-                    throw new IllegalStateException(
-                            "Fast assignment publisher close failed.",
-                            failure
-                    );
                 }
             }
         }
@@ -1779,20 +1617,6 @@ public class ScalingExperiment {
                 "dead-letter",
                 List.of(100L, 250L)
         );
-    }
-
-    private static ConnectionFactory connectionFactory(
-            RabbitMqTransportConfig config
-    ) {
-        ConnectionFactory factory = new ConnectionFactory();
-        factory.setHost(config.host());
-        factory.setPort(config.port());
-        factory.setUsername(config.username());
-        factory.setPassword(config.password());
-        factory.setVirtualHost(config.virtualHost());
-        factory.setAutomaticRecoveryEnabled(false);
-        factory.setTopologyRecoveryEnabled(false);
-        return factory;
     }
 
     private record QueueDepth(
