@@ -27,6 +27,7 @@ import server.registry.InMemoryPeerRegistry;
 import server.registry.PeerInfo;
 import server.registry.PeerRegistry;
 import server.registry.PeerTransport;
+import server.retention.HistoryCleaner;
 import server.runtime.AssignmentIdGenerator;
 import server.runtime.SystemTaskFlowClock;
 import server.runtime.TaskFlowClock;
@@ -136,6 +137,7 @@ public class RabbitMqTaskCoordinatorServer {
                 () -> refreshPendingOutboxPressure(schedulerLogic, db)
         );
         OrphanOutputGc orphanOutputGc = createOrphanOutputGc(db, clock);
+        HistoryCleaner historyCleaner = createHistoryCleaner(db, clock);
         operationsEndpoint.installMetricsCollector(new CoordinatorMetricsCollector(
                 schedulerLogic,
                 transport,
@@ -177,6 +179,7 @@ public class RabbitMqTaskCoordinatorServer {
                 monitor::shutdown,
                 operationsEndpoint,
                 orphanOutputGc,
+                historyCleaner,
                 outboxReplayer,
                 schedulerLogic::requestShutdownAfterDrain,
                 schedulerThread,
@@ -202,6 +205,9 @@ public class RabbitMqTaskCoordinatorServer {
         schedulerThread.start();
         if (orphanOutputGc != null) {
             orphanOutputGc.start();
+        }
+        if (historyCleaner != null) {
+            historyCleaner.start();
         }
         outboxReplayer.start();
         LOGGER.info("event=coordinator_started transport=rabbitmq");
@@ -296,6 +302,28 @@ public class RabbitMqTaskCoordinatorServer {
                 config.batchSize()
         );
         return new OrphanOutputGc(objectStore, database, config, clock);
+    }
+
+    private static HistoryCleaner createHistoryCleaner(
+            DatabaseManager database,
+            TaskFlowClock clock
+    ) {
+        long retentionMillis;
+        try {
+            retentionMillis = HistoryCleaner.retentionMillisFromRuntime();
+        } catch (RuntimeException e) {
+            LOGGER.warn(
+                    "event=history_cleanup_disabled reason=invalid_configuration error={}",
+                    e.getMessage()
+            );
+            return null;
+        }
+        if (retentionMillis == HistoryCleaner.KEEP_EVERYTHING) {
+            LOGGER.info("event=history_cleanup_disabled reason=configuration");
+            return null;
+        }
+        LOGGER.info("event=history_cleanup_configured retention_ms={}", retentionMillis);
+        return new HistoryCleaner(database, retentionMillis, clock);
     }
 
     /**

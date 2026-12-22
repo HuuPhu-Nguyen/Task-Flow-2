@@ -1,7 +1,7 @@
 # Five-Minute Reviewer Demo
 
 This demo connects TaskFlow's focused proofs into one correlated job narrative:
-real RabbitMQ delivery, schema-v14 SQLite authority, MinIO readiness, two
+real RabbitMQ delivery, schema-v15 SQLite authority, MinIO readiness, two
 executor endpoints, lease-based reassignment, generation fencing, terminal
 outbox publication, coordinator reconstruction, and authorized persisted-result
 retrieval.
@@ -39,7 +39,7 @@ takes only a few seconds.
 The duration is measured at runtime; it must be less than `300000` ms.
 
 ```text
-TF0804 TRACE 1 STACK_READY coordinator_instance=COORDINATOR_tf0804_demo_1 rabbitmq=UP sqlite_schema=14 minio=UP workers=reviewer-worker-a,reviewer-worker-b
+TF0804 TRACE 1 STACK_READY coordinator_instance=COORDINATOR_tf0804_demo_1 rabbitmq=UP sqlite_schema=15 minio=UP workers=reviewer-worker-a,reviewer-worker-b
 TF0804 TRACE 2 SUBMITTED job_id=job-reviewer-demo task_id=task-job-reviewer-demo-0 accepted=true
 TF0804 TRACE 3 ASSIGNED worker_id=reviewer-worker-a attempt_number=1 assignment_id=00000000-0000-0000-0000-000000000801 lease_expires_at_epoch_ms=1767225601000
 TF0804 TRACE 4 WORKER_PAUSED worker_id=reviewer-worker-a transport=closed registry_status=DISCONNECTED
@@ -63,7 +63,7 @@ structured-event, and broker output is retained in the ignored runtime file
 
 | Demo step | Mechanism and durable assertion |
 |---|---|
-| Stack ready | Real RabbitMQ and MinIO containers are healthy. The production SQLite adapter creates schema 14, the production scheduler/RabbitMQ output starts, and two capacity-advertising executor routes register. |
+| Stack ready | Real RabbitMQ and MinIO containers are healthy. The production SQLite adapter creates schema 15, the production scheduler/RabbitMQ output starts, and two capacity-advertising executor routes register. |
 | Submit and assign X | A protocol-v2 submission creates one durable job/task. SQLite conditionally commits attempt 1, fixed assignment X, its lease, attempt audit, and assignment outbox row before confirmed publication to executor A. The demo waits for the published mark before pausing A. |
 | Pause executor A | A's RabbitMQ transport closes and its registry status becomes disconnected. X remains the current durable assignment until its exact lease deadline. |
 | Expire and reassign | An injected clock reaches the recorded deadline without a wall-clock sleep. SQLite closes X as `RETRY_SCHEDULED`; executor B receives attempt 2 with distinct fixed assignment Y. |

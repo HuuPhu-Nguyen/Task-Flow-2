@@ -35,6 +35,9 @@ loads and reclassifies them in bounded scheduled batches after restart.
 Schema version 14 adds query-only indexes for job-scoped task/attempt recovery
 and pending broker-outbox replay; migration from v13 does not reinterpret or
 rewrite accepted work.
+Schema version 15 adds two indexes that find old finished jobs and sent
+messages. The coordinator deletes finished jobs and messages after a retention
+time. Unfinished jobs stay, so recovery of accepted work does not change.
 PostgreSQL/Flyway is not implemented.
 
 Coordinator shutdown now stops RabbitMQ intake before draining the bounded
@@ -42,7 +45,7 @@ scheduler mailbox. A delivery that was admitted drains to its typed
 scheduler/store disposition; a delivery that reaches the closed ingress gate
 remains unacknowledged and returns to RabbitMQ when the channel closes.
 SQLite closes only after the scheduler, peer monitor, orphan-output collector,
-and outbox replayer stop.
+history cleaner, and outbox replayer stop.
 Healthy-connection acknowledgement windows remain separate from the managed
 single-broker restart proof. The latter starts with RabbitMQ unavailable,
 stops it again during active work, preserves SQLite assignment/outbox state,

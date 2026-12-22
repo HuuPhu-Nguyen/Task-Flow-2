@@ -7,6 +7,9 @@
 # TASKFLOW_ORPHAN_OUTPUT_GC_INTERVAL_MS, and
 # TASKFLOW_ORPHAN_OUTPUT_GC_BATCH_SIZE
 # (defaults: true, 86400000, 300000, and 100).
+# TASKFLOW_HISTORY_RETENTION_MS is the time after which the coordinator deletes
+# finished jobs and its outgoing messages (default: 2592000000, 30 days;
+# shortest: 3600000, one hour; 0 keeps everything).
 # The coordinator operational listener serves /metrics, /health/live, and
 # /health/ready. TASKFLOW_METRICS_ENABLED, TASKFLOW_METRICS_HOST, and
 # TASKFLOW_METRICS_PORT configure it (defaults: true, 127.0.0.1, and 9464).

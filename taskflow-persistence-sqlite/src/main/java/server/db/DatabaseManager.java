@@ -37,14 +37,28 @@ import java.util.Optional;
 import java.util.Set;
 
 public class DatabaseManager implements JobStateStore, PeerRegistryStore, BrokerOutboxStore,
-        OrphanOutputStateStore, AutoCloseable {
+        OrphanOutputStateStore, HistoryRetentionStore, AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DatabaseManager.class);
 
     public static final String DB_PATH = "taskflow.db";
-    public static final int CURRENT_SCHEMA_VERSION = 14;
+    public static final int CURRENT_SCHEMA_VERSION = 15;
     private static final int ASSIGNMENT_IDENTITY_SCHEMA_VERSION = 10;
     private static final int FINALIZATION_INTENT_SCHEMA_VERSION = 11;
+    static final String DELETE_OLD_MESSAGES_SQL = """
+            DELETE FROM broker_outbox
+            WHERE outbox_id IN (
+                SELECT outbox_id
+                FROM broker_outbox
+                WHERE published_at < ?
+                UNION ALL
+                SELECT outbox_id
+                FROM broker_outbox
+                WHERE published_at IS NULL
+                  AND created_at < ?
+                LIMIT ?
+            )
+            """;
     private static final int MAX_GC_ERROR_LENGTH = 1_024;
     private static final Gson GSON = new Gson();
 
@@ -279,6 +293,16 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
                 CREATE INDEX IF NOT EXISTS idx_broker_outbox_pending
                 ON broker_outbox(created_at, outbox_id)
                 WHERE published_at IS NULL
+            """);
+            stmt.execute("""
+                CREATE INDEX IF NOT EXISTS idx_jobs_finished
+                ON jobs(completed_at)
+                WHERE status IN ('COMPLETED', 'FAILED')
+            """);
+            stmt.execute("""
+                CREATE INDEX IF NOT EXISTS idx_broker_outbox_published
+                ON broker_outbox(published_at)
+                WHERE published_at IS NOT NULL
             """);
         }
     }
@@ -665,7 +689,9 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
         }
         if (!indexExists("idx_tasks_job_id")
                 || !indexExists("idx_task_attempts_job_id")
-                || !indexExists("idx_broker_outbox_pending")) {
+                || !indexExists("idx_broker_outbox_pending")
+                || !indexExists("idx_jobs_finished")
+                || !indexExists("idx_broker_outbox_published")) {
             throw new SQLException(
                     "Database schema is missing required query indexes."
             );
@@ -3640,6 +3666,42 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
                     e
             );
             return MutationOutcome.STORAGE_FAILURE;
+        }
+    }
+
+    @Override
+    public synchronized DeletionResult deleteOldestFinishedJob(long finishedBefore) {
+        String sql = """
+                DELETE FROM jobs
+                WHERE job_id = (
+                    SELECT job_id
+                    FROM jobs
+                    WHERE status IN ('COMPLETED', 'FAILED')
+                      AND completed_at < ?
+                    ORDER BY completed_at
+                    LIMIT 1
+                )
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, finishedBefore);
+            return DeletionResult.committed(ps.executeUpdate());
+        } catch (SQLException e) {
+            logSqlFailure("deleteOldestFinishedJob", e);
+            return DeletionResult.storageFailure();
+        }
+    }
+
+    @Override
+    public synchronized DeletionResult deleteOldMessages(long olderThan, int limit) {
+        int validatedLimit = HistoryRetentionStore.requireMessageBatchLimit(limit);
+        try (PreparedStatement ps = conn.prepareStatement(DELETE_OLD_MESSAGES_SQL)) {
+            ps.setLong(1, olderThan);
+            ps.setLong(2, olderThan);
+            ps.setInt(3, validatedLimit);
+            return DeletionResult.committed(ps.executeUpdate());
+        } catch (SQLException e) {
+            logSqlFailure("deleteOldMessages", e);
+            return DeletionResult.storageFailure();
         }
     }
 

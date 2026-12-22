@@ -31,7 +31,7 @@ $LogPath = Join-Path $LogDirectory "reviewer-demo.log"
 $MaximumDemoDurationMillis = 300000
 
 $ExpectedTrace = @(
-    "TF0804 TRACE 1 STACK_READY coordinator_instance=COORDINATOR_tf0804_demo_1 rabbitmq=UP sqlite_schema=14 minio=UP workers=reviewer-worker-a,reviewer-worker-b",
+    "TF0804 TRACE 1 STACK_READY coordinator_instance=COORDINATOR_tf0804_demo_1 rabbitmq=UP sqlite_schema=15 minio=UP workers=reviewer-worker-a,reviewer-worker-b",
     "TF0804 TRACE 2 SUBMITTED job_id=job-reviewer-demo task_id=task-job-reviewer-demo-0 accepted=true",
     "TF0804 TRACE 3 ASSIGNED worker_id=reviewer-worker-a attempt_number=1 assignment_id=00000000-0000-0000-0000-000000000801 lease_expires_at_epoch_ms=1767225601000",
     "TF0804 TRACE 4 WORKER_PAUSED worker_id=reviewer-worker-a transport=closed registry_status=DISCONNECTED",

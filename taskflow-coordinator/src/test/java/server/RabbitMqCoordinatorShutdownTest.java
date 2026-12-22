@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RabbitMqCoordinatorShutdownTest {
     @Test
-    void operationsEndpointAndOrphanCollectorStopBeforeSharedDatabaseCloses() {
+    void everyDatabaseUserStopsBeforeSharedDatabaseCloses() {
         List<String> events = new CopyOnWriteArrayList<>();
         RecordingTransport transport = new RecordingTransport(events, false);
         Thread schedulerThread = new Thread(() -> {
@@ -29,6 +29,7 @@ class RabbitMqCoordinatorShutdownTest {
                 () -> events.add("stop-monitor"),
                 () -> events.add("close-operations-endpoint"),
                 () -> events.add("close-orphan-gc"),
+                () -> events.add("close-history-cleaner"),
                 () -> events.add("close-outbox"),
                 () -> events.add("request-drain"),
                 schedulerThread,
@@ -41,6 +42,8 @@ class RabbitMqCoordinatorShutdownTest {
         assertTrue(events.indexOf("close-operations-endpoint") < events.indexOf("close-database"));
         assertTrue(events.indexOf("close-orphan-gc") >= 0);
         assertTrue(events.indexOf("close-orphan-gc") < events.indexOf("close-database"));
+        assertTrue(events.indexOf("close-history-cleaner") >= 0);
+        assertTrue(events.indexOf("close-history-cleaner") < events.indexOf("close-database"));
     }
 
 

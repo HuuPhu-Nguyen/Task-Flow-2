@@ -24,6 +24,7 @@ final class RabbitMqCoordinatorShutdown implements Runnable {
     private final Runnable stopMonitor;
     private final AutoCloseable operationsEndpoint;
     private final AutoCloseable orphanOutputGc;
+    private final AutoCloseable historyCleaner;
     private final AutoCloseable outboxReplayer;
     private final Runnable requestSchedulerDrain;
     private final Thread schedulerThread;
@@ -46,6 +47,7 @@ final class RabbitMqCoordinatorShutdown implements Runnable {
                 stopMonitor,
                 null,
                 null,
+                null,
                 outboxReplayer,
                 requestSchedulerDrain,
                 schedulerThread,
@@ -70,6 +72,7 @@ final class RabbitMqCoordinatorShutdown implements Runnable {
                 stopMonitor,
                 null,
                 orphanOutputGc,
+                null,
                 outboxReplayer,
                 requestSchedulerDrain,
                 schedulerThread,
@@ -92,6 +95,7 @@ final class RabbitMqCoordinatorShutdown implements Runnable {
                 transport,
                 consumerTags,
                 stopMonitor,
+                null,
                 null,
                 null,
                 outboxReplayer,
@@ -108,6 +112,7 @@ final class RabbitMqCoordinatorShutdown implements Runnable {
                                 Runnable stopMonitor,
                                 AutoCloseable operationsEndpoint,
                                 AutoCloseable orphanOutputGc,
+                                AutoCloseable historyCleaner,
                                 AutoCloseable outboxReplayer,
                                 Runnable requestSchedulerDrain,
                                 Thread schedulerThread,
@@ -119,6 +124,7 @@ final class RabbitMqCoordinatorShutdown implements Runnable {
                 stopMonitor,
                 operationsEndpoint,
                 orphanOutputGc,
+                historyCleaner,
                 outboxReplayer,
                 requestSchedulerDrain,
                 schedulerThread,
@@ -133,6 +139,7 @@ final class RabbitMqCoordinatorShutdown implements Runnable {
                                 Runnable stopMonitor,
                                 AutoCloseable operationsEndpoint,
                                 AutoCloseable orphanOutputGc,
+                                AutoCloseable historyCleaner,
                                 AutoCloseable outboxReplayer,
                                 Runnable requestSchedulerDrain,
                                 Thread schedulerThread,
@@ -144,6 +151,7 @@ final class RabbitMqCoordinatorShutdown implements Runnable {
         this.stopMonitor = Objects.requireNonNull(stopMonitor, "stopMonitor");
         this.operationsEndpoint = operationsEndpoint;
         this.orphanOutputGc = orphanOutputGc;
+        this.historyCleaner = historyCleaner;
         this.outboxReplayer = outboxReplayer;
         this.requestSchedulerDrain = Objects.requireNonNull(
                 requestSchedulerDrain,
@@ -177,6 +185,7 @@ final class RabbitMqCoordinatorShutdown implements Runnable {
         boolean monitorStopped = runAction("stop_peer_monitor", stopMonitor);
         boolean orphanOutputGcStopped =
                 closeResource("orphan_output_gc", orphanOutputGc);
+        boolean historyCleanerStopped = closeResource("history_cleaner", historyCleaner);
         boolean outboxReplayerStopped = closeResource("outbox_replayer", outboxReplayer);
         runAction("request_scheduler_drain", requestSchedulerDrain);
 
@@ -196,23 +205,26 @@ final class RabbitMqCoordinatorShutdown implements Runnable {
                 && operationsEndpointStopped
                 && monitorStopped
                 && orphanOutputGcStopped
+                && historyCleanerStopped
                 && outboxReplayerStopped
                 && transportStopped) {
             closeResource("database", database);
         } else if (database != null) {
-            LOGGER.error("event=rabbitmq_coordinator_shutdown_database_close_deferred scheduler_stopped={} operations_endpoint_stopped={} peer_monitor_stopped={} orphan_output_gc_stopped={} outbox_replayer_stopped={} transport_stopped={}",
+            LOGGER.error("event=rabbitmq_coordinator_shutdown_database_close_deferred scheduler_stopped={} operations_endpoint_stopped={} peer_monitor_stopped={} orphan_output_gc_stopped={} history_cleaner_stopped={} outbox_replayer_stopped={} transport_stopped={}",
                     drained,
                     operationsEndpointStopped,
                     monitorStopped,
                     orphanOutputGcStopped,
+                    historyCleanerStopped,
                     outboxReplayerStopped,
                     transportStopped);
         }
-        LOGGER.info("event=rabbitmq_coordinator_shutdown_completed scheduler_drained={} operations_endpoint_stopped={} peer_monitor_stopped={} orphan_output_gc_stopped={} outbox_replayer_stopped={} transport_stopped={}",
+        LOGGER.info("event=rabbitmq_coordinator_shutdown_completed scheduler_drained={} operations_endpoint_stopped={} peer_monitor_stopped={} orphan_output_gc_stopped={} history_cleaner_stopped={} outbox_replayer_stopped={} transport_stopped={}",
                 drained,
                 operationsEndpointStopped,
                 monitorStopped,
                 orphanOutputGcStopped,
+                historyCleanerStopped,
                 outboxReplayerStopped,
                 transportStopped);
     }

@@ -237,6 +237,12 @@ Task assignment, retry, and failure:
   and configured-limit values. These bounded log fields retain exact per-pass
   evidence while `taskflow_orphan_outputs_total` exports the process-lifetime
   completed-deletion count.
+- `history_cleanup_configured` records the retention time for finished jobs and
+  outgoing messages. `history_cleanup_disabled` gives the reason `configuration` or
+  `invalid_configuration`; both keep everything. `history_cleanup_completed`
+  reports how many jobs and messages one pass deleted, and
+  `history_cleanup_deferred` reports a storage or unexpected failure, after which
+  the cleaner waits for its next check.
 - `task_lease_expired` records the exact assigned generation whose persisted
   lease expired before a result was accepted.
 - `peer_unavailable_tasks_released` records how many tasks were returned for

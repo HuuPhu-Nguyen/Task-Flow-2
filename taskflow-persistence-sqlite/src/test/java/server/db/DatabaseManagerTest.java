@@ -860,7 +860,7 @@ class DatabaseManagerTest {
         }
 
         try (DatabaseManager migrated = new DatabaseManager(dbPath.toString())) {
-            assertEquals(14, migrated.getSchemaVersion());
+            assertEquals(15, migrated.getSchemaVersion());
             assertTrue(tableExists(dbPath, "orphan_output_gc_failures"));
             assertEquals(
                     List.of(),
@@ -896,7 +896,7 @@ class DatabaseManagerTest {
 
         try (DatabaseManager migrated =
                      new DatabaseManager(dbPath.toString())) {
-            assertEquals(14, migrated.getSchemaVersion());
+            assertEquals(15, migrated.getSchemaVersion());
             assertEquals(
                     List.of("task-v13-query-index"),
                     migrated.getTasksForJob("job-v13-query-index").stream()
@@ -2948,7 +2948,7 @@ class DatabaseManagerTest {
         createVersion9AssignmentDatabase(dbPath);
 
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            assertEquals(14, DatabaseManager.CURRENT_SCHEMA_VERSION);
+            assertEquals(15, DatabaseManager.CURRENT_SCHEMA_VERSION);
             assertEquals(DatabaseManager.CURRENT_SCHEMA_VERSION, db.getSchemaVersion());
             assertTrue(columnExists(dbPath, "tasks", "attempt_number"));
             assertTrue(columnExists(dbPath, "tasks", "assignment_id"));
@@ -3042,7 +3042,7 @@ class DatabaseManagerTest {
         }
 
         try (DatabaseManager migrated = new DatabaseManager(dbPath.toString())) {
-            assertEquals(14, migrated.getSchemaVersion());
+            assertEquals(15, migrated.getSchemaVersion());
             assertEquals("FINALIZING", migrated.getJobHistory().getFirst().status());
             assertTrue(columnExists(dbPath, "jobs", "request_hash"));
             assertEquals(
@@ -3077,7 +3077,7 @@ class DatabaseManagerTest {
         }
 
         assertThrows(SQLException.class, () -> new DatabaseManager(dbPath.toString()));
-        assertEquals(14, schemaVersion(dbPath));
+        assertEquals(15, schemaVersion(dbPath));
     }
 
     @Test

@@ -830,7 +830,7 @@ public class OverloadExperiment {
         responseLines.addAll(responses);
         writeLines(output.resolve("responses.csv"), responseLines);
         writeLines(output.resolve("audit.properties"), List.of(
-                "databaseSchemaVersion=14",
+                "databaseSchemaVersion=" + DatabaseManager.CURRENT_SCHEMA_VERSION,
                 "databaseIntegrity=" + audit.integrity(),
                 "durableJobs=" + audit.jobCount(),
                 "durableCompletedJobs=" + audit.completedJobs(),

@@ -86,6 +86,8 @@ nodes may enable the requester role, executor role, or both.
   running status or persisted terminal result through the existing
   `JOB_RESULT` response path. A same-owner hash mismatch is an idempotency
   conflict. A different owner is rejected before request-hash comparison.
+- These rules apply while the job is stored. After its retention time it is
+  deleted, and the same `jobId` is a new submission.
 - Pre-schema-v12 rows have a blank request hash and are rejected as
   unverifiable legacy collisions. Task snapshots are not used to guess the
   original submission because plugins may transform submitted payloads while
@@ -561,7 +563,7 @@ edges, stale/duplicate/ignored distinctions, retry exhaustion, and exact event
 - For non-outbox outputs, final `JOB_RESULT` delivery is retried when the requester cannot be reached or the output transport reports failure.
 - Non-outbox final result delivery is bounded by `jobResultMaxDeliveryAttempts` / `TASKFLOW_JOB_RESULT_MAX_DELIVERY_ATTEMPTS`.
 - If non-outbox final result delivery is exhausted, the scheduler removes the already-terminal job from active memory and logs `job_result_delivery_abandoned`; it does not rewrite a completed job as failed.
-- RabbitMQ with SQLite persistence commits the terminal job state and final `JOB_RESULT` outbox row together; failed publishes remain pending for replay instead of using the bounded non-outbox delivery counter.
+- RabbitMQ with SQLite persistence commits the terminal job state and final `JOB_RESULT` outbox row together; failed publishes remain pending for replay, until the retention time in [ADR 0016](adr/0016-delete-old-history.md), instead of using the bounded non-outbox delivery counter.
 - RabbitMQ delivery remains at least once: a publish accepted before the
   outbox sent mark may be replayed, but duplicate or concurrent finalization
   creates neither a second terminal transition nor a second logical outbox
@@ -622,6 +624,10 @@ edges, stale/duplicate/ignored distinctions, retry exhaustion, and exact event
 - Schema version 14 adds indexes for job-scoped task and attempt reads and for
   pending broker-outbox replay. Migration from v13 creates only indexes; it
   neither rewrites durable rows nor changes transition or recovery semantics.
+- Schema version 15 adds indexes for the oldest finished jobs and the oldest
+  sent messages. Migration from v14 creates only these indexes. The coordinator
+  then deletes finished jobs and messages that are older than the retention time,
+  30 days by default; see [ADR 0016](adr/0016-delete-old-history.md).
 - Coordinator startup rebuilds resumable `RUNNING` and `FINALIZING` jobs from persisted snapshots, restores completed task results when result payloads were persisted, preserves assigned tasks only when their complete persisted identity has an unexpired lease, releases expired assignments with a `lease_expired` attempt reason, and releases incomplete legacy assignments with an inspectable restart reason. Recovered task results are supplied to plugins in canonical task order for deterministic aggregation.
 - Legacy or otherwise non-resumable `RUNNING` or `FINALIZING` jobs are marked `FAILED` on startup.
 - SQLite initialization or recovery failure aborts coordinator startup before the scheduler and consumers become operational. The coordinator logs `database_unavailable` or `database_disabled`, closes the store, and exits. If the unfinished jobs cannot all be read, none of them is changed.

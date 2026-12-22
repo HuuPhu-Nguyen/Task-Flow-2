@@ -231,6 +231,9 @@ invariants and their tests.
 - **Long tasks need a longer time limit.** The default is 60 seconds, after which
   a task is assigned again. See
   [how to change it](docs/OPERATIONS.md#change-the-settings).
+- **Finished jobs are deleted after 30 days.** After that, a result cannot be
+  requested again, and the same job ID starts a new job. See
+  [how to change it](docs/OPERATIONS.md#change-the-settings).
 - **Tiny tasks reach the coordinator's limit.** In the
   [scaling test](docs/reports/scaling.md), throughput stops rising at about 165
   tasks per second with four executors. The packaged demo converts about 64

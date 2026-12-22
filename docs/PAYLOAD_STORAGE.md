@@ -200,7 +200,9 @@ Stored payloads have these lifecycle classifications:
 - **authoritative output:** a key present in the matching task's committed
   `tasks.result_payload_json`;
 - **orphan candidate:** an exact attempt output old enough for the safety
-  window whose assignment is neither active nor authoritative; and
+  window whose assignment is neither active nor authoritative. This includes the
+  outputs of a job that was deleted after its
+  [retention time](adr/0016-delete-old-history.md); and
 - **deleted:** an orphan candidate for which idempotent deletion succeeded,
   including when the object was already absent.
 

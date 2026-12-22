@@ -83,6 +83,13 @@ that the coordinator assigns it again, and the job fails after `maxTaskRetries`
 attempts, 20 by default. Raise `taskTimeoutMs` and `taskLeaseMs` together before
 running longer tasks, such as large videos.
 
+The coordinator deletes finished jobs and its outgoing messages from
+`taskflow.db` after 30 days. A deleted job's result cannot be requested again,
+and the same job ID then starts a new job. `TASKFLOW_HISTORY_RETENTION_MS`
+changes the time, with one hour as the shortest, and `0` keeps everything. The
+file stops growing but does not become smaller.
+[ADR 0016](adr/0016-delete-old-history.md) explains the details.
+
 ## Check on it
 
 While the coordinator runs, it answers on these local addresses:

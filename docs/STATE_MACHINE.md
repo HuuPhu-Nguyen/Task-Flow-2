@@ -606,6 +606,7 @@ different transition IDs.
 | `CoordinatorStartupRecovery.recoverPersistedJobs(...)` non-resumable pending-task cleanup | T5 |
 | `CoordinatorStartupRecovery.recoverPersistedJobs(...)` non-resumable job cleanup | J2 |
 | `DatabaseManager.migrateTasksTableToForeignKey()` state copy | representation migration, no lifecycle edge |
+| `DatabaseManager.deleteOldestFinishedJob(...)` | deletion of a `COMPLETED` or `FAILED` job with its tasks and attempts after the retention time; no lifecycle edge |
 
 The ledger's combined cells explicitly name their guard. For example, the
 non-outbox assignment branch crosses T1 once; only a later guarded failure crosses
@@ -626,6 +627,7 @@ never one ambiguous edge.
 | `FINALIZING` job | New assignment or task result | Schema validation requires every expected task already be completed and result-bearing, leaving no `PENDING` task for T1; T2 additionally requires a `RUNNING` parent. |
 | `COMPLETED` job | `RUNNING`, `FINALIZING`, or `FAILED` | Job terminal predicates exclude `COMPLETED`. |
 | `FAILED` job | `RUNNING`, `FINALIZING`, or `COMPLETED` | Job terminal predicates exclude `FAILED`. |
+| `RUNNING` or `FINALIZING` job | Deletion | The delete statement accepts only `COMPLETED` and `FAILED` jobs. |
 | Published/pending outbox replay | new task/job lifecycle edge | Replay reads the stored envelope and only marks effect-delivery state. |
 
 ## Current Boundaries and Follow-on Ownership
