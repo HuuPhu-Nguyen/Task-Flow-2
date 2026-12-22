@@ -72,21 +72,21 @@ fixed limits. New jobs are rejected with a reason
 
 ```mermaid
 flowchart LR
-    S[("MinIO / S3<br/>large files,<br/>optional")]
     subgraph P["Participants"]
         R["Requester role<br/>submits jobs"]
         E["Executor role<br/>runs tasks"]
     end
     Q[("RabbitMQ<br/>carries<br/>messages")]
-    C["Coordinator<br/>assigns tasks and<br/>accepts results"]
-    D[("SQLite<br/>authoritative state<br/>and outbox")]
+    S[("MinIO / S3<br/>large files,<br/>optional")]
+    C["Coordinator<br/>assigns tasks,<br/>accepts results"]
+    D[("SQLite<br/>authoritative<br/>state, outbox")]
 
-    S <-.-> R
-    S <-.-> E
     R <-- "1 job →<br/>← 4 final result" --> Q
     E <-- "← 2 task<br/>3 result →" --> Q
     Q <--> C
     C <--> D
+    R <-.-> S
+    E <-.-> S
 ```
 
 1. **Submit.** The requester sends a job. The coordinator checks it and saves the
