@@ -1567,6 +1567,7 @@ public class CorrectnessChaosExperiment {
         return new SchedulerConfig(
                 60_000L,
                 config.leaseMillis(),
+                defaults.taskMaxRuntimeMillis(),
                 20,
                 20_000,
                 Math.max(1_000L, config.jobCount() + 100L),

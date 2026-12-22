@@ -141,7 +141,8 @@ The current RabbitMQ path includes:
   Cache eviction or participant restart permits re-execution, with SQLite
   generation fencing remaining authoritative.
 - RabbitMQ prefetch configuration, plus the fixed coordinator-only
-  `JOB_SUBMIT` and `TASK_RESULT` prefetch-`1` policies above.
+  `JOB_SUBMIT` and `TASK_RESULT` prefetch-`1` policies above. A participant uses
+  at least its executor's total capacity units.
 - Dead-letter exchange, dead-letter queue, final quarantine queue, and explicit
   per-delay retry exchange/queue topology declaration. Retry queue TTL expiry
   routes the message back through its original routing key without a

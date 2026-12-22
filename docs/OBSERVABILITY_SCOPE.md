@@ -243,6 +243,10 @@ Task assignment, retry, and failure:
   reports how many jobs and messages one pass deleted, and
   `history_cleanup_deferred` reports a storage or unexpected failure, after which
   the cleaner waits for its next check.
+- `task_lease_extended` records that the executor still reported a task whose
+  time limit was due. It carries the complete correlation tuple, the new
+  `lease_expires_at`, and the time since the start as `run_time_ms`.
+  `task_timeout` carries `run_time_ms` too.
 - `task_lease_expired` records the exact assigned generation whose persisted
   lease expired before a result was accepted.
 - `peer_unavailable_tasks_released` records how many tasks were returned for

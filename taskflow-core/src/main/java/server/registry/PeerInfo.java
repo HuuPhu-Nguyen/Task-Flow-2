@@ -7,6 +7,7 @@ import protocol.ProtocolVersions;
 import server.scheduler.SchedulerConfig;
 
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
@@ -21,6 +22,10 @@ public class PeerInfo {
         INSTANCE_CONFLICT
     }
 
+    /** A full list from the newest report, and as many older entries. */
+    private static final int MAX_REMEMBERED_ASSIGNMENTS =
+            2 * PongMessage.MAX_ACTIVE_ASSIGNMENT_IDS;
+
     private final String nodeId;
     private final SchedulerConfig config;
     private final PeerTransport transport;
@@ -30,6 +35,8 @@ public class PeerInfo {
     private volatile String capacityIneligibilityReason = "CAPACITY_NOT_ADVERTISED";
     private String acceptedExecutorInstanceId;
     private long acceptedCapacitySnapshotSequence;
+    /** When a heartbeat last listed each assignment, oldest first. */
+    private final LinkedHashMap<String, Long> assignmentReportTimes = new LinkedHashMap<>();
 
     private final long firstSeenAtMillis;
     private final AtomicLong lastHeartbeatReceivedAtMillis;
@@ -103,7 +110,13 @@ public class PeerInfo {
         this.supportedTaskTypes = normalizeTaskTypes(supportedTaskTypes);
     }
 
-    public synchronized CapacitySnapshotOutcome applyCapacityHeartbeat(PongMessage pong) {
+    public CapacitySnapshotOutcome applyCapacityHeartbeat(PongMessage pong) {
+        return applyCapacityHeartbeat(pong, System.currentTimeMillis());
+    }
+
+    /** Applies a heartbeat that the coordinator received at the given time. */
+    public synchronized CapacitySnapshotOutcome applyCapacityHeartbeat(PongMessage pong,
+                                                                       long receivedAtMillis) {
         MessageValidator.validate(pong);
         if (pong.getProtocolVersion() < ProtocolVersions.CAPACITY_ADVERTISEMENT) {
             updateHeartbeatReceivedNow();
@@ -133,7 +146,22 @@ public class PeerInfo {
                 pong.getMaxConcurrencyByTaskType()
         );
         capacityIneligibilityReason = "";
+        for (String assignmentId : pong.getActiveAssignmentIds()) {
+            assignmentReportTimes.putLast(assignmentId, receivedAtMillis);
+        }
+        while (assignmentReportTimes.size() > MAX_REMEMBERED_ASSIGNMENTS) {
+            assignmentReportTimes.pollFirstEntry();
+        }
         return CapacitySnapshotOutcome.ACCEPTED;
+    }
+
+    /**
+     * Returns when this participant last reported the assignment as accepted and
+     * unfinished, or 0 if it never did. The time stays known for a while after
+     * the assignment left the list, because its result may still be on the way.
+     */
+    public synchronized long assignmentReportedAtMillis(String assignmentId) {
+        return assignmentReportTimes.getOrDefault(assignmentId, 0L);
     }
 
     public synchronized void applyLegacyHeartbeat(Collection<String> taskTypes) {

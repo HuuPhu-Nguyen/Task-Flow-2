@@ -15,8 +15,11 @@
 # TASKFLOW_METRICS_PORT configure it (defaults: true, 127.0.0.1, and 9464).
 
 scheduler:
+  # A task that its executor still reports is extended up to taskMaxRuntimeMs.
+  # The first two limits then count from the last report.
   taskTimeoutMs: 60000
   taskLeaseMs: 120000
+  taskMaxRuntimeMs: 900000
   maxTaskRetries: 20
   inboundQueueCapacity: 1000
   maxActiveJobs: 1000

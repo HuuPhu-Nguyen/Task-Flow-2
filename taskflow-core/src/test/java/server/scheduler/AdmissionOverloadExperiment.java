@@ -277,6 +277,15 @@ class AdmissionOverloadExperiment {
         }
 
         @Override
+        public DurableTransitionOutcome extendTaskLease(String taskId,
+                                                        int attemptNumber,
+                                                        String assignmentId,
+                                                        String assignedPeerId,
+                                                        long leaseExpiresAt) {
+            return DurableTransitionOutcome.STORAGE_FAILURE;
+        }
+
+        @Override
         public boolean markTaskFailed(String taskId) {
             return true;
         }

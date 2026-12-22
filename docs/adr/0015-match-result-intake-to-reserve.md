@@ -1,6 +1,6 @@
 # 0015: Match Result Intake To The Result Reserve
 
-Status: Accepted
+Status: Accepted; the participant prefetch is changed by [ADR 0017](0017-extend-limits-of-reported-tasks.md)
 
 Date: 2026-12-22
 

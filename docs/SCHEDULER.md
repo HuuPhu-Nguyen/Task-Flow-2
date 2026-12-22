@@ -11,6 +11,7 @@ allows its `TaskUnit` projection:
 - committed job admission or reconciled recovery indexes the job;
 - committed assignment creation removes the task from pending work and indexes
   its timeout and lease;
+- a committed lease extension moves both deadlines of that exact assignment;
 - committed result, retry release, dispatch release, or terminal cascade
   removes the exact assignment;
 - retry release appends the task to its job's retry-priority FIFO lane;
@@ -239,6 +240,13 @@ the attempt number, assignment UUID, and worker ID with the task's current
 assignment. A mismatch is rejected as stale and cannot call the timeout or
 lease transition. This exact UUID check also fences the same-worker ABA case.
 
+A due entry does not end an assignment that its executor still reports.
+`LeaseService` then stores a later lease under the same assignment tuple and moves
+both deadlines, at most to the longest run time. It reads the last report from
+the participant registry, so the reports in a heartbeat cause no scheduler work
+and no additional database write.
+[ADR 0017](adr/0017-extend-limits-of-reported-tasks.md) describes the rule.
+
 Normal closure removes deadlines eagerly by assignment key. Stale entries are
 still treated as possible—such as after a deliberately injected projection
 race—and are always validated on pop. A due transition whose durable write
@@ -381,6 +389,8 @@ Additional boundary evidence:
   proves stale timer entries consume the shared deadline budget.
 - [`LeaseServiceBatchTest#combinedTimeoutAndLeaseWorkStopsAtDeadlineBudget`](../taskflow-core/src/test/java/server/scheduler/LeaseServiceBatchTest.java)
   proves timeout and lease entries share one enforced service-level budget.
+- [`LeaseServiceExtensionTest`](../taskflow-core/src/test/java/server/scheduler/LeaseServiceExtensionTest.java)
+  proves on a fake clock which due assignments are extended and which end.
 - [`AssignmentServiceBatchTest#configuredQuotaPersistsOneRoundAcrossDispatchBatchBoundaries`](../taskflow-core/src/test/java/server/scheduler/AssignmentServiceBatchTest.java)
   proves a round cursor survives a dispatch-batch boundary and enforces the
   configured quota.

@@ -161,6 +161,7 @@ final class SchedulerEventLog {
             case "task_assignment_created" -> Classification.of(Outcome.COMMITTED);
             case "task_dispatch_failed" ->
                     Classification.failure(Outcome.RETRY_SCHEDULED, "DISPATCH_FAILED");
+            case "task_lease_extended" -> Classification.of(Outcome.COMMITTED);
             case "task_result_committed" -> Classification.of(Outcome.COMMITTED);
             case "task_result_stale_rejected" ->
                     Classification.failure(Outcome.STALE_REJECTED, "STALE_ASSIGNMENT");

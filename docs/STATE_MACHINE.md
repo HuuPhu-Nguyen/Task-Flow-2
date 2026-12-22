@@ -163,6 +163,7 @@ task, attempt, executor, task type, and immutable unit cost.
 | T4b/J2 job-failure cascade | Release each formerly assigned task after the atomic job/task failure transaction commits; pending T5 tasks have no reservation. |
 | J1 successful completion | No additional release; every task reservation already closed through T2. |
 | H1 startup hydration | Reconstruct one reservation for each reconciled assignment that remains current; assignments closed during cold-start reconciliation are excluded. |
+| Lease extension | None. The assignment and its reservation stay current. |
 | Heartbeat replacement or participant disconnect | Change liveness/advertised eligibility only. Neither action releases an authoritative assignment reservation. |
 
 An exact reservation identity mismatch invalidates the process-local projection,
@@ -237,6 +238,32 @@ safe.
 - **Forbidden transitions:** `ASSIGNED -> ASSIGNED` may not create another
   generation; a non-next committed identity may not enter memory; an outbox
   retry may not advance the attempt number.
+
+### Lease extension: `ASSIGNED` stays `ASSIGNED`
+
+This is not a lifecycle edge. The generation stays the same, and only its limits
+move. [ADR 0017](adr/0017-extend-limits-of-reported-tasks.md) gives the reasons.
+
+- **Trigger:** the time limit or the lease of an assignment is due.
+- **Preconditions:** the executor reported this exact assignment, and both limits
+  counted from its last report are later than now. Neither may be later than the
+  start plus the longest run time.
+- **Durable writes:** one transaction moves `lease_expires_at` of the task and of
+  its attempt to the later time. It matches task ID, `ASSIGNED`, attempt number,
+  assignment UUID, participant, and an earlier stored lease. The attempt must be
+  `RUNNING`. No write is needed when the lease would not become later.
+- **Emitted outbox messages:** none.
+- **In-memory projection:** after the commit, the `TaskUnit` lease and both
+  deadlines move. The time limit is not stored.
+- **No matching row:** an assignment whose stored lease is already late enough is
+  `ALREADY_APPLIED`. Another state or generation is `STALE_STATE`, and a missing
+  task is `UNKNOWN_ENTITY`. The coordinator then handles the due limit as usual.
+- **Failure:** a storage failure changes nothing. The assignment stays current,
+  and the coordinator tries again after 500 ms. After a crash, recovery finds
+  either the earlier or the later lease of the same generation.
+- **Metrics/events:** `deadline_reschedules_total` and `task_lease_extended`.
+- **Forbidden transitions:** an extension cannot create a generation, change the
+  executor, shorten a lease, or reopen a closed attempt.
 
 ### T2 — Commit successful result: `ASSIGNED -> COMPLETED`
 
@@ -539,6 +566,7 @@ different transition IDs.
 |---|---|
 | [`TaskUnit`](../taskflow-spi/src/main/java/server/job/TaskUnit.java) field/constructor initialization | T0 |
 | `TaskUnit.markAssigned(...)` / `applyAssignment(...)` | T1 |
+| `TaskUnit.extendLease(...)` | lease extension projection; no lifecycle edge |
 | `TaskUnit.markCompletedBy(peer, attempt, assignment, time)` | T2 projection |
 | `TaskUnit.markCompletedBy(peer)` compatibility overload | T2 projection helper only; not an authoritative scheduler edge |
 | `TaskUnit.resetToPending()` after `commitAssignedTaskFailure(...)` | T3 projection |
@@ -560,6 +588,7 @@ different transition IDs.
 | `ResultCommitService.handleFailedResult(...)` terminal branch | T4a |
 | [`LeaseService.processDueDeadlines(...)`](../taskflow-core/src/main/java/server/scheduler/LeaseService.java) timeout retry branch | T3 |
 | `LeaseService.processDueDeadlines(...)` timeout terminal branch | T4a |
+| `LeaseService.extendReportedAssignment(...)` | lease extension commit then projection; no lifecycle edge |
 | `LeaseService.handlePeerUnavailable(...)` retry branch | T3 |
 | `LeaseService.handlePeerUnavailable(...)` terminal branch | T4a |
 | `LeaseService.expireTaskLeaseIfNeeded(...)` retry branch | T3 |
@@ -578,6 +607,7 @@ different transition IDs.
 | `DatabaseManager.insertJobWithTasks(...)` / `insertTask(...)` task rows | T0 |
 | `DatabaseManager.commitTaskAssignment(...)` / compatibility `markTaskAssigned(...)` / `markTaskAssignedInCurrentTransaction(...)` | T1 |
 | `DatabaseManager.commitTaskAssignmentAndEnqueueBrokerOutbox(...)` / compatibility `createTaskAssignmentAndEnqueueBrokerOutbox(...)` | T1 plus assignment outbox intent |
+| `DatabaseManager.extendTaskLease(...)` | lease extension; no lifecycle edge |
 | `DatabaseManager.markTaskCompleted(...)` / `commitTaskResult(...)` | T2, plus atomic `RUNNING -> FINALIZING` intent when the complete result set commits |
 | `DatabaseManager.commitAssignedTaskFailure(...)` retry/dispatch branch / compatibility `markTaskRetried(...)` | T3 |
 | `DatabaseManager.commitAssignedTaskFailure(...)` terminal branch / compatibility `markTaskFailed(...)` | T4a |
@@ -752,6 +782,11 @@ never one ambiguous edge.
   roll back together, while
   [`DatabaseManagerTest#jsonNullTaskResultRemainsPresentForFinalizationRecovery`](../taskflow-persistence-sqlite/src/test/java/server/db/DatabaseManagerTest.java)
   distinguishes a valid JSON `null` result from a missing snapshot.
+- [`LeaseServiceExtensionTest`](../taskflow-core/src/test/java/server/scheduler/LeaseServiceExtensionTest.java)
+  covers the lease extension and every case in which a due limit still ends the
+  assignment;
+  [`DatabaseManagerTest#leaseExtensionChangesTaskAndAttemptTogetherOrNotAtAll`](../taskflow-persistence-sqlite/src/test/java/server/db/DatabaseManagerTest.java)
+  covers its transaction.
 - [`DatabaseManagerTest#retriedTaskRowsClearPreviousAssignmentState`](../taskflow-persistence-sqlite/src/test/java/server/db/DatabaseManagerTest.java)
   and
   [`DatabaseManagerTest#releaseExpiredTaskLeaseForResumeClearsAssignmentAndClosesAttempt`](../taskflow-persistence-sqlite/src/test/java/server/db/DatabaseManagerTest.java)

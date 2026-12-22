@@ -14,6 +14,7 @@ import java.util.Map;
 public record SchedulerConfig(
         long taskTimeoutMillis,
         long taskLeaseMillis,
+        long taskMaxRuntimeMillis,
         int maxTaskRetries,
         int inboundQueueCapacity,
         long maxActiveJobs,
@@ -36,6 +37,8 @@ public record SchedulerConfig(
 ) {
     public static final long DEFAULT_TASK_TIMEOUT_MILLIS = 60_000L;
     public static final long DEFAULT_TASK_LEASE_MILLIS = 120_000L;
+    /** Half of the time that RabbitMQ gives a consumer to acknowledge a message. */
+    public static final long DEFAULT_TASK_MAX_RUNTIME_MILLIS = 900_000L;
     public static final int DEFAULT_MAX_TASK_RETRIES = 20;
     public static final int DEFAULT_INBOUND_QUEUE_CAPACITY = 1000;
     public static final long DEFAULT_MAX_ACTIVE_JOBS = 1_000L;
@@ -61,6 +64,7 @@ public record SchedulerConfig(
     public SchedulerConfig {
         requirePositive(taskTimeoutMillis, "taskTimeoutMillis");
         requirePositive(taskLeaseMillis, "taskLeaseMillis");
+        requirePositive(taskMaxRuntimeMillis, "taskMaxRuntimeMillis");
         requirePositive(maxTaskRetries, "maxTaskRetries");
         requirePositive(inboundQueueCapacity, "inboundQueueCapacity");
         requirePositive(maxActiveJobs, "maxActiveJobs");
@@ -120,6 +124,7 @@ public record SchedulerConfig(
         this(
                 taskTimeoutMillis,
                 taskLeaseMillis,
+                DEFAULT_TASK_MAX_RUNTIME_MILLIS,
                 maxTaskRetries,
                 inboundQueueCapacity,
                 DEFAULT_MAX_ACTIVE_JOBS,
@@ -168,6 +173,7 @@ public record SchedulerConfig(
         this(
                 taskTimeoutMillis,
                 taskLeaseMillis,
+                DEFAULT_TASK_MAX_RUNTIME_MILLIS,
                 maxTaskRetries,
                 inboundQueueCapacity,
                 DEFAULT_MAX_ACTIVE_JOBS,
@@ -212,6 +218,7 @@ public record SchedulerConfig(
         this(
                 taskTimeoutMillis,
                 taskLeaseMillis,
+                DEFAULT_TASK_MAX_RUNTIME_MILLIS,
                 maxTaskRetries,
                 inboundQueueCapacity,
                 DEFAULT_MAX_ACTIVE_JOBS,
@@ -238,6 +245,7 @@ public record SchedulerConfig(
         return new SchedulerConfig(
                 DEFAULT_TASK_TIMEOUT_MILLIS,
                 DEFAULT_TASK_LEASE_MILLIS,
+                DEFAULT_TASK_MAX_RUNTIME_MILLIS,
                 DEFAULT_MAX_TASK_RETRIES,
                 DEFAULT_INBOUND_QUEUE_CAPACITY,
                 DEFAULT_MAX_ACTIVE_JOBS,
@@ -297,6 +305,8 @@ public record SchedulerConfig(
         return new SchedulerConfig(
                 longValue(scheduler, env, "taskTimeoutMs", "TASKFLOW_TASK_TIMEOUT_MS", defaults.taskTimeoutMillis()),
                 longValue(scheduler, env, "taskLeaseMs", "TASKFLOW_TASK_LEASE_MS", defaults.taskLeaseMillis()),
+                longValue(scheduler, env, "taskMaxRuntimeMs", "TASKFLOW_TASK_MAX_RUNTIME_MS",
+                        defaults.taskMaxRuntimeMillis()),
                 intValue(scheduler, env, "maxTaskRetries", "TASKFLOW_MAX_TASK_RETRIES", defaults.maxTaskRetries()),
                 intValue(scheduler, env, "inboundQueueCapacity", "TASKFLOW_SCHEDULER_INBOUND_QUEUE_CAPACITY",
                         defaults.inboundQueueCapacity()),

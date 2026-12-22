@@ -486,6 +486,19 @@ public interface JobStateStore {
                 : DurableTransitionOutcome.STORAGE_FAILURE;
     }
 
+    /**
+     * Moves the lease of one exact running assignment to a later time, in the
+     * task and in its attempt record. The generation stays the same.
+     *
+     * @return {@code ALREADY_APPLIED} when the stored lease is not earlier than
+     *         the requested one
+     */
+    DurableTransitionOutcome extendTaskLease(String taskId,
+                                             int attemptNumber,
+                                             String assignmentId,
+                                             String assignedPeerId,
+                                             long leaseExpiresAt);
+
     boolean markJobCompleted(String jobId);
 
     default boolean markJobCompleted(String jobId, Object resultPayload) {

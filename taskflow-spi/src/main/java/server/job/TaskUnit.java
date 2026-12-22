@@ -215,6 +215,24 @@ public abstract class TaskUnit<T> {
         this.status = TaskStatus.ASSIGNED;
     }
 
+    /**
+     * Moves the lease of the exact current assignment to a later time. The
+     * assignment identity keeps the lease that was granted first, so the
+     * generation stays the same.
+     *
+     * @return false when the assignment is no longer current or the time is not later
+     */
+    public synchronized boolean extendLease(AssignmentIdentity assignment, long newLeaseExpiresAtMillis) {
+        if (this.status != TaskStatus.ASSIGNED
+                || this.assignmentIdentity == null
+                || !this.assignmentIdentity.equals(assignment)
+                || newLeaseExpiresAtMillis <= this.leaseExpiresAtMillis) {
+            return false;
+        }
+        this.leaseExpiresAtMillis = newLeaseExpiresAtMillis;
+        return true;
+    }
+
     public synchronized void resetToPending() {
         if (this.status == TaskStatus.COMPLETED || this.status == TaskStatus.FAILED) {
             return;

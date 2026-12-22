@@ -78,6 +78,7 @@ class LeaseServiceBatchTest {
         );
         LeaseService leases = new LeaseService(
                 state,
+                registry,
                 config,
                 clock,
                 new TaskTransitionDecisions(new TaskStateMachine()),

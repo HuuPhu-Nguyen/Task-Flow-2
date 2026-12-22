@@ -68,6 +68,24 @@ class RabbitMqCoordinatorConnectionTest {
     }
 
     @Test
+    void connectionHasRoomForEveryAssignmentThatItsWorkerMayHold() throws Exception {
+        RecordingBrokerTransport transport = new RecordingBrokerTransport();
+        RecordingListener listener = new RecordingListener();
+        AtomicReference<RabbitMqTransportConfig> config = new AtomicReference<>();
+        RabbitMqCoordinatorConnection connection = newConnection(
+                transport,
+                listener,
+                new FakeWorkerRuntime(12),
+                config::set);
+
+        connection.start();
+
+        assertTrue(listener.awaitConnected());
+        assertEquals(12, config.get().prefetchCount());
+        connection.close();
+    }
+
+    @Test
     void taskAssignmentExecutesPublishesTaskResultAndAcks() throws Exception {
         RecordingBrokerTransport transport = new RecordingBrokerTransport();
         RecordingListener listener = new RecordingListener();
@@ -481,6 +499,20 @@ class RabbitMqCoordinatorConnectionTest {
 
     private static final class FakeWorkerRuntime implements GuiWorkerRuntime {
         private final AtomicReference<TaskAssignMessage> assignedTask = new AtomicReference<>();
+        private final int totalCapacityUnits;
+
+        private FakeWorkerRuntime() {
+            this(1);
+        }
+
+        private FakeWorkerRuntime(int totalCapacityUnits) {
+            this.totalCapacityUnits = totalCapacityUnits;
+        }
+
+        @Override
+        public int totalCapacityUnits() {
+            return totalCapacityUnits;
+        }
 
         @Override
         public Set<String> supportedTaskTypes() {

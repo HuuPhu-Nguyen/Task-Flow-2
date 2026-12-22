@@ -66,6 +66,18 @@ final class SchedulerWorkloadIndex {
             );
         }
 
+        ScheduledDeadline ofKind(DeadlineKind requestedKind) {
+            return new ScheduledDeadline(
+                    requestedKind,
+                    dueAtMillis,
+                    jobId,
+                    taskId,
+                    attemptNumber,
+                    assignmentId,
+                    workerId
+            );
+        }
+
         @Override
         public int compareTo(ScheduledDeadline other) {
             int compared = Long.compare(dueAtMillis, other.dueAtMillis);
@@ -143,7 +155,13 @@ final class SchedulerWorkloadIndex {
     private long staleDeadlineEntriesRejected;
     private long deadlineReschedules;
 
-    void indexJob(EmbarrassinglyParallelJob<?, ?> job, long taskTimeoutMillis) {
+    /**
+     * Indexes every open task of a job. The time limit of an assignment that
+     * started before {@code timeoutsCountFromMillis} runs from that time.
+     */
+    void indexJob(EmbarrassinglyParallelJob<?, ?> job,
+                  long taskTimeoutMillis,
+                  long timeoutsCountFromMillis) {
         Objects.requireNonNull(job, "job");
         removeJob(job.getJobId());
 
@@ -168,7 +186,7 @@ final class SchedulerWorkloadIndex {
                 task.getAssignmentIdentity().ifPresent(identity -> scheduleAssignment(
                         task.getJobId(),
                         task.getTaskId(),
-                        task.getStartTime(),
+                        Math.max(task.getStartTime(), timeoutsCountFromMillis),
                         taskTimeoutMillis,
                         identity
                 ));
@@ -444,6 +462,14 @@ final class SchedulerWorkloadIndex {
         assignmentKeysByJob.computeIfAbsent(replacement.jobId(), ignored -> new HashSet<>()).add(key);
         assignmentKeysByWorker.computeIfAbsent(replacement.workerId(), ignored -> new HashSet<>()).add(key);
         deadlineReschedules++;
+    }
+
+    /** Moves both deadlines of the assignment that the given deadline belongs to. */
+    void rescheduleBoth(ScheduledDeadline deadline,
+                        long timeoutDueAtMillis,
+                        long leaseDueAtMillis) {
+        reschedule(deadline.ofKind(DeadlineKind.TASK_TIMEOUT), timeoutDueAtMillis);
+        reschedule(deadline.ofKind(DeadlineKind.LEASE_EXPIRY), leaseDueAtMillis);
     }
 
     List<IndexedAssignment> assignmentsForWorker(String workerId) {

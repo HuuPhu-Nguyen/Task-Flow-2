@@ -87,7 +87,7 @@ The principal transition codes are:
 | `RETRYABLE` | Executor reported a retryable processing failure. |
 | `PERMANENT_PAYLOAD_INTEGRITY` | Exact current assignment failed the length/digest integrity boundary terminally. |
 | `DISPATCH_FAILED` | Direct assignment delivery failed and the assignment was released. |
-| `TASK_TIMEOUT` | Task execution exceeded the configured timeout. |
+| `TASK_TIMEOUT` | The executor stopped reporting the task, or the task reached its longest run time. |
 | `LEASE_EXPIRED` | The persisted assignment lease expired before result commitment. |
 | `WORKER_UNAVAILABLE`, `HEARTBEAT_TIMEOUT` | Executor unavailability released or closed current assignments. |
 | `STORAGE_FAILURE` | Required SQLite operation or observation failed. |

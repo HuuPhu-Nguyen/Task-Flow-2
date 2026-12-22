@@ -20,6 +20,7 @@ class SchedulerConfigTest {
 
         assertEquals(60_000L, config.taskTimeoutMillis());
         assertEquals(120_000L, config.taskLeaseMillis());
+        assertEquals(900_000L, config.taskMaxRuntimeMillis());
         assertEquals(20, config.maxTaskRetries());
         assertEquals(1000, config.inboundQueueCapacity());
         assertEquals(1_000L, config.maxActiveJobs());
@@ -46,6 +47,7 @@ class SchedulerConfigTest {
         SchedulerConfig config = SchedulerConfig.fromEnvironment(Map.ofEntries(
                 Map.entry("TASKFLOW_TASK_TIMEOUT_MS", "120000"),
                 Map.entry("TASKFLOW_TASK_LEASE_MS", "180000"),
+                Map.entry("TASKFLOW_TASK_MAX_RUNTIME_MS", "1200000"),
                 Map.entry("TASKFLOW_MAX_TASK_RETRIES", "5"),
                 Map.entry("TASKFLOW_SCHEDULER_INBOUND_QUEUE_CAPACITY", "77"),
                 Map.entry("TASKFLOW_MAX_ACTIVE_JOBS", "79"),
@@ -69,6 +71,7 @@ class SchedulerConfigTest {
 
         assertEquals(120_000L, config.taskTimeoutMillis());
         assertEquals(180_000L, config.taskLeaseMillis());
+        assertEquals(1_200_000L, config.taskMaxRuntimeMillis());
         assertEquals(5, config.maxTaskRetries());
         assertEquals(77, config.inboundQueueCapacity());
         assertEquals(79L, config.maxActiveJobs());
@@ -94,6 +97,8 @@ class SchedulerConfigTest {
     void rejectsInvalidValues() {
         assertThrows(IllegalArgumentException.class,
                 () -> SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_TASK_LEASE_MS", "0")));
+        assertThrows(IllegalArgumentException.class,
+                () -> SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_TASK_MAX_RUNTIME_MS", "0")));
         assertThrows(IllegalArgumentException.class,
                 () -> SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_SCHEDULER_INBOUND_QUEUE_CAPACITY", "0")));
         assertThrows(IllegalArgumentException.class,
@@ -135,6 +140,7 @@ class SchedulerConfigTest {
                 scheduler:
                   taskTimeoutMs: 90000
                   taskLeaseMs: 150000
+                  taskMaxRuntimeMs: 600000
                   maxTaskRetries: 6
                   inboundQueueCapacity: 123
                   maxActiveJobs: 125
@@ -161,6 +167,7 @@ class SchedulerConfigTest {
 
         assertEquals(90_000L, config.taskTimeoutMillis());
         assertEquals(150_000L, config.taskLeaseMillis());
+        assertEquals(600_000L, config.taskMaxRuntimeMillis());
         assertEquals(6, config.maxTaskRetries());
         assertEquals(123, config.inboundQueueCapacity());
         assertEquals(125L, config.maxActiveJobs());

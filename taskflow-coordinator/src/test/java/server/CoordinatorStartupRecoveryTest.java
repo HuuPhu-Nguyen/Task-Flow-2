@@ -594,6 +594,15 @@ class CoordinatorStartupRecoveryTest {
         }
 
         @Override
+        public DurableTransitionOutcome extendTaskLease(String taskId,
+                                                        int attemptNumber,
+                                                        String assignmentId,
+                                                        String assignedPeerId,
+                                                        long leaseExpiresAt) {
+            return DurableTransitionOutcome.STORAGE_FAILURE;
+        }
+
+        @Override
         public boolean markTaskFailed(String taskId) {
             return false;
         }
@@ -689,6 +698,15 @@ class CoordinatorStartupRecoveryTest {
         @Override
         public boolean markTaskRetried(String taskId, int retryCount) {
             return false;
+        }
+
+        @Override
+        public DurableTransitionOutcome extendTaskLease(String taskId,
+                                                        int attemptNumber,
+                                                        String assignmentId,
+                                                        String assignedPeerId,
+                                                        long leaseExpiresAt) {
+            return DurableTransitionOutcome.STORAGE_FAILURE;
         }
 
         @Override

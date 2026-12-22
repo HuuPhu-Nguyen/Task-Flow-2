@@ -158,6 +158,33 @@ public record RabbitMqTransportConfig(
         );
     }
 
+    /**
+     * Returns this configuration with room for at least {@code messages}
+     * unacknowledged messages per consumer.
+     */
+    public RabbitMqTransportConfig withPrefetchAtLeast(int messages) {
+        if (messages <= prefetchCount) {
+            return this;
+        }
+        return new RabbitMqTransportConfig(
+                host,
+                port,
+                username,
+                password,
+                virtualHost,
+                exchangeName,
+                queuePrefix,
+                durable,
+                messages,
+                publisherConfirmTimeoutMillis,
+                deadLetterEnabled,
+                deadLetterExchangeName,
+                deadLetterQueueName,
+                deadLetterRoutingKey,
+                retryDelaysMillis
+        );
+    }
+
     public int maxDeliveryAttempts() {
         return retryDelaysMillis.size() + 1;
     }

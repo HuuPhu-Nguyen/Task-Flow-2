@@ -388,7 +388,8 @@ nodes may enable the requester role, executor role, or both.
 - RabbitMQ transport channels normally apply `TASKFLOW_RABBITMQ_PREFETCH` with
   `basicQos`. Coordinator `JOB_SUBMIT` and `TASK_RESULT` each use a dedicated
   channel with fixed route-local prefetch `1`; heartbeat intake retains the
-  configured value.
+  configured value. A participant raises the value to its executor's total
+  capacity units when it is lower, so accepted tasks do not wait in RabbitMQ.
 - Broker deliveries use manual acknowledgement.
 - Deferred acknowledgements keep deliveries unacknowledged until the scheduler or participant explicitly settles them.
 - Live broker coverage verifies `prefetch=1` prevents a second shared-route delivery while the first delivery remains unacknowledged.
@@ -532,9 +533,15 @@ edges, stale/duplicate/ignored distinctions, retry exhaustion, and exact event
 
 ## Retry and Timeout Policy
 
-- **Timeout per assigned task:** 60 seconds.
-- **Lease per assigned task:** 120 seconds.
+- **Timeout per assigned task:** 60 seconds after its executor last reported it.
+- **Lease per assigned task:** 120 seconds after that report.
+- **Longest run time of one attempt:** 15 minutes. A report extends neither limit
+  beyond it.
 - **Maximum retries per task:** 20 attempts.
+- A task that was never reported has the first two limits from its start. The
+  coordinator looks for a report only when a limit is due. It then stores the
+  later lease of that exact assignment before it moves the deadlines. See
+  [ADR 0017](adr/0017-extend-limits-of-reported-tasks.md).
 - The policy applies only after the plugin's retry-safety declaration permits
   retry-capable admission; see **Plugin Retry Safety** above.
 - During active scheduler operation, on timeout, lease expiry, or explicit executor failure:
@@ -659,7 +666,8 @@ edges, stale/duplicate/ignored distinctions, retry exhaustion, and exact event
 
 - RabbitMQ participants publish initial, periodic, and coalesced
   capacity-change `PONG` heartbeats with their explicit peer ID, supported task
-  types, scalar units, and per-type concurrency limits.
+  types, scalar units, per-type concurrency limits, and unfinished assignments.
+  The periodic ones follow every 20 seconds.
 - The coordinator accepts a heartbeat only when the broker envelope sender and
   inner message identity agree.
 - Missing heartbeats beyond timeout mark the participant stale, remove it from the

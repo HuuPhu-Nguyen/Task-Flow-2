@@ -54,14 +54,22 @@ A v3 `PONG` includes:
 - `maxConcurrencyByTaskType`, with one positive limit for every advertised
   task type and no extra task types.
 
+It may include `activeAssignmentIds`, the assignments that the executor has
+accepted and not finished: at most 1,000 canonical UUIDs, without duplicates. An
+executor with more lists the oldest ones. The coordinator uses the list only to
+extend the time limits of exactly those assignments. This optional field came
+later without a new version. An older coordinator ignores it. A heartbeat without
+it reports no assignments, so their fixed limits apply.
+
 A requester-only participant advertises no task types and uses zero total/free
-units plus an empty concurrency map, while retaining a valid instance UUID and
-positive sequence.
+units plus an empty concurrency map and no active assignments, while retaining a
+valid instance UUID and positive sequence.
 
 For one live executor instance, only a higher sequence replaces the scheduling
 snapshot. A stale sequence refreshes liveness without changing capacity. A
 snapshot from another executor instance using the same live participant ID is
 acknowledged as an instance conflict and changes neither liveness nor capacity.
+Active assignments count only when their snapshot is accepted.
 Versions 0 through 2 remain useful for liveness and capability inspection, but
 clear scheduling capacity with reason `CAPACITY_PROTOCOL_UNSUPPORTED`.
 

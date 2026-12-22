@@ -61,6 +61,25 @@ final class SchedulerState {
                       String requesterTokenHash,
                       String requesterIdentityKey,
                       String requestHash) {
+        addJob(job, requesterTokenHash, requesterIdentityKey, requestHash, 0L);
+    }
+
+    /**
+     * Adds a job that was loaded from the database. The coordinator could not
+     * hear its executors while it was down, so their time limits start again.
+     */
+    void addRecoveredJob(EmbarrassinglyParallelJob<?, ?> job,
+                         String requesterTokenHash,
+                         String requesterIdentityKey,
+                         long recoveredAtMillis) {
+        addJob(job, requesterTokenHash, requesterIdentityKey, "", recoveredAtMillis);
+    }
+
+    private void addJob(EmbarrassinglyParallelJob<?, ?> job,
+                        String requesterTokenHash,
+                        String requesterIdentityKey,
+                        String requestHash,
+                        long timeoutsCountFromMillis) {
         EmbarrassinglyParallelJob<?, ?> replaced = activeJobs.get(job.getJobId());
         long retainedTasks = replaced == null
                 ? activeTaskCount
@@ -71,7 +90,7 @@ final class SchedulerState {
         }
         activeJobs.put(job.getJobId(), job);
         activeTaskCount = nextActiveTaskCount;
-        workloadIndex.indexJob(job, taskTimeoutMillis);
+        workloadIndex.indexJob(job, taskTimeoutMillis, timeoutsCountFromMillis);
         if (RequesterTokens.hasTokenHash(requesterTokenHash)) {
             requesterTokenHashes.put(job.getJobId(), requesterTokenHash);
         }
@@ -243,6 +262,19 @@ final class SchedulerState {
     void rescheduleCurrentDeadline(DeadlineTarget target, long nextDueAtMillis) {
         if (target != null && matches(target.task(), target.deadline())) {
             workloadIndex.reschedule(target.deadline(), nextDueAtMillis);
+        }
+    }
+
+    /** Moves both deadlines of an assignment that is still current. */
+    void rescheduleCurrentAssignment(DeadlineTarget target,
+                                     long timeoutDueAtMillis,
+                                     long leaseDueAtMillis) {
+        if (matches(target.task(), target.deadline())) {
+            workloadIndex.rescheduleBoth(
+                    target.deadline(),
+                    timeoutDueAtMillis,
+                    leaseDueAtMillis
+            );
         }
     }
 

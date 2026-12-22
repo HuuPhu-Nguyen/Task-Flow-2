@@ -27,6 +27,7 @@ class PeerEngineWorkerRuntimeTest {
             );
             assertFalse(heartbeat.getSupportedTaskTypes().isEmpty());
             assertTrue(heartbeat.getTotalCapacityUnits() > 0);
+            assertEquals(heartbeat.getTotalCapacityUnits(), runtime.totalCapacityUnits());
             assertEquals(
                     heartbeat.getSupportedTaskTypes().stream().sorted().toList(),
                     heartbeat.getMaxConcurrencyByTaskType().keySet().stream().sorted().toList()

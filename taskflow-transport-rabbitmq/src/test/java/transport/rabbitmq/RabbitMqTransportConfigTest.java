@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -66,6 +67,34 @@ class RabbitMqTransportConfigTest {
         assertEquals("tf.dead", config.deadLetterRoutingKey());
         assertEquals(List.of(25L, 100L, 250L), config.retryDelaysMillis());
         assertEquals(4, config.maxDeliveryAttempts());
+    }
+
+    @Test
+    void prefetchCanBeRaisedButNotLowered() {
+        RabbitMqTransportConfig defaults = RabbitMqTransportConfig.localDefaults();
+
+        assertSame(defaults, defaults.withPrefetchAtLeast(defaults.prefetchCount()));
+        assertSame(defaults, defaults.withPrefetchAtLeast(0));
+        assertEquals(
+                new RabbitMqTransportConfig(
+                        defaults.host(),
+                        defaults.port(),
+                        defaults.username(),
+                        defaults.password(),
+                        defaults.virtualHost(),
+                        defaults.exchangeName(),
+                        defaults.queuePrefix(),
+                        defaults.durable(),
+                        16,
+                        defaults.publisherConfirmTimeoutMillis(),
+                        defaults.deadLetterEnabled(),
+                        defaults.deadLetterExchangeName(),
+                        defaults.deadLetterQueueName(),
+                        defaults.deadLetterRoutingKey(),
+                        defaults.retryDelaysMillis()
+                ),
+                defaults.withPrefetchAtLeast(16)
+        );
     }
 
     @Test

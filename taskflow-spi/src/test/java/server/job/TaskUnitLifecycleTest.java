@@ -130,6 +130,28 @@ class TaskUnitLifecycleTest {
     }
 
     @Test
+    void leaseExtensionNeedsTheExactCurrentAssignmentAndALaterTime() {
+        DummyTask task = new DummyTask("t-extend", "job-1", "payload");
+        assertTrue(task.markAssigned("peer-a", 100L, "coordinator-1", 500L));
+        AssignmentIdentity first = task.getAssignmentIdentity().orElseThrow();
+
+        assertFalse(task.extendLease(first, 500L));
+        assertTrue(task.extendLease(first, 800L));
+
+        assertEquals(800L, task.getLeaseExpiresAtMillis());
+        assertFalse(task.isLeaseExpired(799L));
+        assertTrue(task.isLeaseExpired(800L));
+        assertEquals(first, task.getAssignmentIdentity().orElseThrow());
+        assertEquals(1, task.getAttemptNumber());
+
+        task.resetToPending();
+        assertFalse(task.extendLease(first, 900L));
+        assertTrue(task.markAssigned("peer-a", 900L, "coordinator-1", 1_000L));
+        assertFalse(task.extendLease(first, 2_000L));
+        assertEquals(1_000L, task.getLeaseExpiresAtMillis());
+    }
+
+    @Test
     void dispatchReplayReusesExactCurrentAssignmentIdentity() {
         DummyTask task = new DummyTask("t-replay", "job-1", "payload");
 

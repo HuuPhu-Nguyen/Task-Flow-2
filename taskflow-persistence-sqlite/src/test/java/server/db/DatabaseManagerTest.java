@@ -1250,6 +1250,46 @@ class DatabaseManagerTest {
     }
 
     @Test
+    void leaseExtensionChangesTaskAndAttemptTogetherOrNotAtAll() throws Exception {
+        Path dbPath = tempDir.resolve("taskflow-lease-extension-storage.db");
+        try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
+            db.insertJob("job-lease-storage", "TEST_TASK", "requester-1", 1);
+            db.insertTask("task-lease-storage", "job-lease-storage");
+            assertTrue(db.markTaskAssigned(
+                    "task-lease-storage", "peer-1", 100L, "lease", 900L, 1, ASSIGNMENT_ID));
+            try (Connection triggerConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                 Statement statement = triggerConnection.createStatement()) {
+                statement.execute("""
+                        CREATE TRIGGER fail_attempt_lease_extension
+                        BEFORE UPDATE OF lease_expires_at ON task_attempts
+                        BEGIN
+                            SELECT RAISE(ABORT, 'injected lease extension');
+                        END
+                        """);
+            }
+
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.STORAGE_FAILURE,
+                    db.extendTaskLease("task-lease-storage", 1, ASSIGNMENT_ID, "peer-1", 1_800L)
+            );
+            assertEquals(900L, db.getTasksForJob("job-lease-storage").getFirst().leaseExpiresAt());
+            assertEquals(900L, db.loadTaskAttempts("job-lease-storage").getFirst().leaseExpiresAt());
+
+            try (Connection triggerConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                 Statement statement = triggerConnection.createStatement()) {
+                statement.execute("DROP TRIGGER fail_attempt_lease_extension");
+            }
+
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.COMMITTED,
+                    db.extendTaskLease("task-lease-storage", 1, ASSIGNMENT_ID, "peer-1", 1_800L)
+            );
+            assertEquals(1_800L, db.getTasksForJob("job-lease-storage").getFirst().leaseExpiresAt());
+            assertEquals(1_800L, db.loadTaskAttempts("job-lease-storage").getFirst().leaseExpiresAt());
+        }
+    }
+
+    @Test
     void assignedTerminalFailureStorageFaultRollsBackTaskAndAttempt() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-assigned-terminal-storage.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {

@@ -2747,6 +2747,18 @@ class TaskSchedulerPersistenceTest {
         }
 
         @Override
+        public synchronized DurableTransitionOutcome extendTaskLease(String taskId,
+                                                                     int attemptNumber,
+                                                                     String assignmentId,
+                                                                     String assignedPeerId,
+                                                                     long leaseExpiresAt) {
+            events.add("extendTaskLease:" + taskId);
+            return succeeds("extendTaskLease")
+                    ? DurableTransitionOutcome.COMMITTED
+                    : DurableTransitionOutcome.STORAGE_FAILURE;
+        }
+
+        @Override
         public synchronized boolean markTaskFailed(String taskId) {
             events.add("markTaskFailed:" + taskId);
             if (succeeds("markTaskFailed")) {

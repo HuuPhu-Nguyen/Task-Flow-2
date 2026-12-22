@@ -3,9 +3,12 @@ package peer.engine;
 import org.junit.jupiter.api.Test;
 import plugin.TaskResourceCatalog;
 import plugin.TaskResourceProfile;
+import protocol.PongMessage;
 import protocol.TaskAssignMessage;
 
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -74,6 +77,54 @@ class ExecutorCapacityTrackerTest {
         assertTrue(tracker.overcommitted());
         assertEquals(0, tracker.snapshot().availableCapacityUnits());
         assertEquals(1, tracker.reservationCount());
+    }
+
+    @Test
+    void snapshotListsUnfinishedAssignmentsOldestFirst() {
+        ExecutorCapacityTracker tracker = tracker(8, 4);
+        TaskAssignMessage first = task(
+                "text-1",
+                "TEXT_ANALYSIS",
+                "550e8400-e29b-41d4-a716-446655440005"
+        );
+        TaskAssignMessage second = task(
+                "text-2",
+                "TEXT_ANALYSIS",
+                "550e8400-e29b-41d4-a716-446655440006"
+        );
+        tracker.reserve(first);
+        tracker.reserve(second);
+
+        assertEquals(
+                List.of(first.getAssignmentId(), second.getAssignmentId()),
+                tracker.snapshot().activeAssignmentIds()
+        );
+
+        tracker.release(first);
+
+        assertEquals(
+                List.of(second.getAssignmentId()),
+                tracker.snapshot().activeAssignmentIds()
+        );
+    }
+
+    @Test
+    void snapshotListsNoMoreAssignmentsThanAHeartbeatMayCarry() {
+        int limit = PongMessage.MAX_ACTIVE_ASSIGNMENT_IDS;
+        ExecutorCapacityTracker tracker = tracker(8, 4);
+        for (int index = 0; index <= limit; index++) {
+            tracker.reserve(task(
+                    "text-" + index,
+                    "TEXT_ANALYSIS",
+                    new UUID(1L, index).toString()
+            ));
+        }
+
+        List<String> reported = tracker.snapshot().activeAssignmentIds();
+
+        assertEquals(limit, reported.size());
+        assertEquals(new UUID(1L, 0L).toString(), reported.getFirst());
+        assertEquals(new UUID(1L, limit - 1L).toString(), reported.getLast());
     }
 
     private static ExecutorCapacityTracker tracker(int totalUnits, int poolSize) {

@@ -1,9 +1,11 @@
 package peer.engine;
 
 import plugin.TaskResourceCatalog;
+import protocol.PongMessage;
 import protocol.TaskAssignMessage;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -123,8 +125,16 @@ public final class ExecutorCapacityTracker {
                 sequence,
                 config.totalCapacityUnits(),
                 available,
-                config.maxConcurrencyByTaskType()
+                config.maxConcurrencyByTaskType(),
+                oldestActiveAssignmentIds()
         );
+    }
+
+    /** The oldest ones come first, because they reach their time limit first. */
+    private List<String> oldestActiveAssignmentIds() {
+        return reservations.keySet().stream()
+                .limit(PongMessage.MAX_ACTIVE_ASSIGNMENT_IDS)
+                .toList();
     }
 
     public synchronized int reservationCount() {

@@ -34,7 +34,8 @@ plugin classpaths.
 5. An explicit retry must reuse the job ID, token/key, and canonical request.
 6. Executor-enabled participants advertise supported task types, scalar free
    capacity, and per-type concurrency limits in v3 heartbeat metadata, then
-   receive participant-specific `TASK_ASSIGN` messages.
+   receive participant-specific `TASK_ASSIGN` messages. Their heartbeats also
+   list the assignments they have not finished, which keeps a long task assigned.
 7. The executor processor declares retry safety. `taskId` is stable across
    logical retries; `assignmentId` identifies one redeliverable generation.
 8. The participant publishes `TASK_RESULT` and acknowledges the assignment only
@@ -82,8 +83,9 @@ delivery remain available.
 - executor-only mode advertises its processor capabilities and consumes
   assignments without requester plugins.
 
-Both executor runtimes send an initial v3 capacity snapshot, periodic refreshes,
-and coalesced updates after local queued/running reservations change. Total
+Both executor runtimes send an initial v3 capacity snapshot, a refresh every 20
+seconds, and coalesced updates after local queued/running reservations change.
+Both raise the RabbitMQ prefetch to the total capacity when it is lower. Total
 capacity defaults to the available processor count and can be set with
 `TASKFLOW_EXECUTOR_TOTAL_CAPACITY_UNITS`; optional per-type limits use
 `TASKFLOW_EXECUTOR_TYPE_CONCURRENCY_LIMITS`. Invalid values fail startup.

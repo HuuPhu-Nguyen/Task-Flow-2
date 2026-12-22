@@ -43,6 +43,11 @@ final class PeerEngineWorkerRuntime implements GuiWorkerRuntime {
     }
 
     @Override
+    public int totalCapacityUnits() {
+        return engine.capacityConfig().totalCapacityUnits();
+    }
+
+    @Override
     public PongMessage capacityHeartbeat(String peerId, String timestamp) {
         return engine.capacityHeartbeat(timestamp);
     }

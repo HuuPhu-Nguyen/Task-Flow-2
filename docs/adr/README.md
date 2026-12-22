@@ -21,12 +21,13 @@ record.
 - [0012: Use simple weighted-capacity scheduling](0012-simple-weighted-capacity-scheduling.md)
 - [0013: Use requester-scoped job-submission idempotency](0013-requester-scoped-job-submission-idempotency.md) — replay ends when ADR 0016 deletes the job
 - [0014: Reserve result progress and reduce submission intake](0014-persistent-overload-intake.md) — result prefetch changed by ADR 0015
-- [0015: Match result intake to the result reserve](0015-match-result-intake-to-reserve.md)
+- [0015: Match result intake to the result reserve](0015-match-result-intake-to-reserve.md) — participant prefetch changed by ADR 0017
 - [0016: Delete finished jobs after a retention time](0016-delete-old-history.md)
+- [0017: Extend a task's limits while its executor reports it](0017-extend-limits-of-reported-tasks.md)
 
 ## Format
 
-ADRs 0007–0016 use:
+ADRs 0007–0017 use:
 
 - Status
 - Context

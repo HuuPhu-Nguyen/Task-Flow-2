@@ -51,7 +51,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public class RabbitMqPeerNode {
     private static final Logger LOGGER = LoggerFactory.getLogger(RabbitMqPeerNode.class);
 
-    private static final long HEARTBEAT_INTERVAL_MILLIS = 30_000;
+    /** One lost heartbeat must not end a task that has a limit of 60 seconds. */
+    private static final long HEARTBEAT_INTERVAL_MILLIS = 20_000;
     private static final long JOB_RESULT_TIMEOUT_MINUTES = 15;
 
     public static void main(String[] args) throws Exception {
@@ -61,7 +62,12 @@ public class RabbitMqPeerNode {
         }
 
         String nodeId = resolveNodeId();
-        RabbitMqTransportConfig transportConfig = RabbitMqTransportConfig.fromEnvironment();
+        PeerExecutionEngine engine = new PeerExecutionEngine(nodeId);
+        ExecutorCapacityConfig executorCapacity = engine.capacityConfig();
+        // An assignment stays unacknowledged until its result is published, so a
+        // smaller prefetch would leave accepted tasks waiting in RabbitMQ.
+        RabbitMqTransportConfig transportConfig = RabbitMqTransportConfig.fromEnvironment()
+                .withPrefetchAtLeast(executorCapacity.totalCapacityUnits());
         RabbitMqRecoveryPolicy recoveryPolicy = RabbitMqRecoveryPolicy.fromEnvironment();
         RabbitMqTransportConnector startupConnector =
                 new RabbitMqTransportConnector(transportConfig, recoveryPolicy);
@@ -84,8 +90,6 @@ public class RabbitMqPeerNode {
         transport.declareTopology();
 
         BlockingQueue<ReceivedJobResult> jobResults = new LinkedBlockingQueue<>();
-        PeerExecutionEngine engine = new PeerExecutionEngine(nodeId);
-        ExecutorCapacityConfig executorCapacity = engine.capacityConfig();
         LOGGER.info(
                 "event=peer_processors_registered transport=rabbitmq peer_id={} task_types={} "
                         + "assignment_cache_max_entries={} assignment_cache_ttl_ms={} "

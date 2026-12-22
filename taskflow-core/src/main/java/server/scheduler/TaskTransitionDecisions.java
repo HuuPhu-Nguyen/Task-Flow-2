@@ -29,7 +29,10 @@ final class TaskTransitionDecisions {
                                             long occurredAtMillis) {
         return stateMachine.decide(
                 snapshot(task),
-                new SchedulerEvent.AssignmentRequested(assignment(identity, leaseOwnerId), occurredAtMillis)
+                new SchedulerEvent.AssignmentRequested(
+                        assignment(identity, leaseOwnerId, identity.leaseExpiresAtEpochMillis()),
+                        occurredAtMillis
+                )
         );
     }
 
@@ -129,7 +132,7 @@ final class TaskTransitionDecisions {
         }
         return TaskState.assigned(
                 retryCount,
-                assignment(identity, leaseOwnerId),
+                assignment(identity, leaseOwnerId, task.getLeaseExpiresAtMillis()),
                 task.getStartTime()
         );
     }
@@ -154,18 +157,21 @@ final class TaskTransitionDecisions {
                 .orElseThrow(() -> new IllegalStateException(
                         "Assigned task is missing assignment identity: " + task.getTaskId()
                 ));
-        return assignment(current, task.getLeaseOwnerId());
+        return assignment(current, task.getLeaseOwnerId(), task.getLeaseExpiresAtMillis());
     }
 
     private static TaskState.AssignmentIdentity currentIdentity(TaskUnit<?> task) {
         return currentAssignment(task).identity();
     }
 
-    private static TaskState.Assignment assignment(AssignmentIdentity identity, String leaseOwnerId) {
+    /** The lease can be later than the one in the identity, which keeps the first grant. */
+    private static TaskState.Assignment assignment(AssignmentIdentity identity,
+                                                   String leaseOwnerId,
+                                                   long leaseExpiresAtMillis) {
         return new TaskState.Assignment(
                 identity(identity.attemptNumber(), identity.assignmentId(), identity.workerId()),
                 leaseOwnerId,
-                identity.leaseExpiresAtEpochMillis()
+                leaseExpiresAtMillis
         );
     }
 

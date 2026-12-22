@@ -1570,6 +1570,7 @@ public class ScalingExperiment {
         return new SchedulerConfig(
                 60_000L,
                 120_000L,
+                defaults.taskMaxRuntimeMillis(),
                 20,
                 20_000,
                 Math.max(1_000L, config.measuredJobCount() + 100L),

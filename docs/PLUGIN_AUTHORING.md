@@ -233,6 +233,11 @@ the server job. Throw an exception when the task cannot be processed; the
 participant's executor engine converts failures into failed `TASK_RESULT`
 messages.
 
+A long task needs no extra code, because the participant reports its unfinished
+tasks. A processor that hangs keeps its task until the
+[longest run time](OPERATIONS.md#change-the-settings) is over. Give calls to
+other programs and services their own time limit.
+
 Keep native, media, ML, or other heavy execution dependencies in the `peer`
 module when requester-only participants do not need them.
 

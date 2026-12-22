@@ -62,10 +62,11 @@ final class RecoveryService {
                     );
                 }
             }
-            state.addActiveJob(
+            state.addRecoveredJob(
                     job,
                     tokenHashes.get(job.getJobId()),
-                    identityKeys.get(job.getJobId())
+                    identityKeys.get(job.getJobId()),
+                    recoveredAt
             );
             for (TaskUnit<?> task : job.getTasks().values()) {
                 if (task.getStatus() != TaskUnit.TaskStatus.ASSIGNED) {

@@ -228,9 +228,9 @@ invariants and their tests.
 - **Not production-ready.** RabbitMQ support has no built-in TLS and no cluster
   failover, and each participant's own queues are temporary. See
   [RabbitMQ scope](docs/RABBITMQ_SCOPE.md).
-- **Long tasks need a longer time limit.** The default is 60 seconds, after which
-  a task is assigned again. See
-  [how to change it](docs/OPERATIONS.md#change-the-settings).
+- **A task may run for 15 minutes.** After that it is assigned again, and a late
+  result is not used. See
+  [how to change the limit](docs/OPERATIONS.md#change-the-settings).
 - **Finished jobs are deleted after 30 days.** After that, a result cannot be
   requested again, and the same job ID starts a new job. See
   [how to change it](docs/OPERATIONS.md#change-the-settings).

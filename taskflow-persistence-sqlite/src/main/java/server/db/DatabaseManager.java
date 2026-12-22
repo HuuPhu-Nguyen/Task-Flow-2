@@ -1670,6 +1670,95 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
         }
     }
 
+    @Override
+    public synchronized DurableTransitionOutcome extendTaskLease(String taskId,
+                                                                  int attemptNumber,
+                                                                  String assignmentId,
+                                                                  String assignedPeerId,
+                                                                  long leaseExpiresAt) {
+        String updateTaskSql = """
+                UPDATE tasks
+                SET lease_expires_at=?
+                WHERE task_id=?
+                  AND status='ASSIGNED'
+                  AND attempt_number=?
+                  AND assignment_id=?
+                  AND assigned_peer_id=?
+                  AND lease_expires_at<?
+                """;
+        String updateAttemptSql = """
+                UPDATE task_attempts
+                SET lease_expires_at=?
+                WHERE task_id=?
+                  AND attempt_number=?
+                  AND assignment_id=?
+                  AND peer_id=?
+                  AND outcome='RUNNING'
+                """;
+        boolean originalAutoCommit;
+        try {
+            originalAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try (PreparedStatement updateTask = conn.prepareStatement(updateTaskSql);
+                 PreparedStatement updateAttempt = conn.prepareStatement(updateAttemptSql)) {
+                updateTask.setLong(1, leaseExpiresAt);
+                updateTask.setString(2, taskId);
+                updateTask.setInt(3, attemptNumber);
+                updateTask.setString(4, assignmentId);
+                updateTask.setString(5, assignedPeerId);
+                updateTask.setLong(6, leaseExpiresAt);
+                if (updateTask.executeUpdate() == 0) {
+                    DurableTransitionOutcome classified = classifyLeaseExtension(
+                            taskId,
+                            attemptNumber,
+                            assignmentId,
+                            assignedPeerId
+                    );
+                    conn.rollback();
+                    return classified;
+                }
+                updateAttempt.setLong(1, leaseExpiresAt);
+                updateAttempt.setString(2, taskId);
+                updateAttempt.setInt(3, attemptNumber);
+                updateAttempt.setString(4, assignmentId);
+                updateAttempt.setString(5, assignedPeerId);
+                if (updateAttempt.executeUpdate() != 1) {
+                    conn.rollback();
+                    return DurableTransitionOutcome.STORAGE_FAILURE;
+                }
+                conn.commit();
+                return DurableTransitionOutcome.COMMITTED;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(originalAutoCommit);
+            }
+        } catch (SQLException e) {
+            logSqlFailure("extendTaskLease", e);
+            return DurableTransitionOutcome.STORAGE_FAILURE;
+        }
+    }
+
+    /** The exact running assignment can only be refused because its lease is late enough. */
+    private DurableTransitionOutcome classifyLeaseExtension(String taskId,
+                                                             int attemptNumber,
+                                                             String assignmentId,
+                                                             String assignedPeerId) throws SQLException {
+        Optional<PersistedTaskIdentity> stored = loadPersistedTaskIdentity(taskId);
+        if (stored.isEmpty()) {
+            return DurableTransitionOutcome.UNKNOWN_ENTITY;
+        }
+        PersistedTaskIdentity identity = stored.get();
+        boolean exactAssignment = "ASSIGNED".equals(identity.status())
+                && identity.attemptNumber() == attemptNumber
+                && Objects.equals(identity.assignmentId(), assignmentId)
+                && Objects.equals(identity.assignedPeerId(), assignedPeerId);
+        return exactAssignment
+                ? DurableTransitionOutcome.ALREADY_APPLIED
+                : DurableTransitionOutcome.STALE_STATE;
+    }
+
     private DurableTransitionOutcome classifyAssignedTaskFailure(String taskId,
                                                                   int attemptNumber,
                                                                   String assignmentId,

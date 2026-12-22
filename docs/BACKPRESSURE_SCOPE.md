@@ -44,7 +44,8 @@ deferred.
 - The coordinator consumes `JOB_SUBMIT` and `TASK_RESULT` with route-local
   prefetch `1`, each on its own dedicated channel. For results that equals the
   reserve, so results that do not fit wait in RabbitMQ instead of being refused.
-  `HEARTBEAT` and participant transports retain `TASKFLOW_RABBITMQ_PREFETCH`.
+  `HEARTBEAT` retains `TASKFLOW_RABBITMQ_PREFETCH`. Participants use the same
+  setting, but at least their executor's total capacity units.
   The dedicated channels and explicit consumer tags participate in automatic
   topology recovery.
 - The scheduler dequeues one queued task result before ordinary FIFO work.

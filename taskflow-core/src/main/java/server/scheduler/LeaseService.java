@@ -1,8 +1,11 @@
 package server.scheduler;
 
+import server.db.JobStateStore;
 import server.job.EmbarrassinglyParallelJob;
 import server.job.AssignmentIdentity;
 import server.job.TaskUnit;
+import server.registry.PeerInfo;
+import server.registry.PeerRegistry;
 import server.runtime.TaskFlowClock;
 import server.scheduler.transition.TransitionDecision;
 
@@ -14,6 +17,7 @@ final class LeaseService {
     private static final long DEADLINE_RECHECK_MILLIS = 500L;
 
     private final SchedulerState state;
+    private final PeerRegistry registry;
     private final SchedulerConfig config;
     private final TaskFlowClock clock;
     private final TaskTransitionDecisions transitions;
@@ -23,6 +27,7 @@ final class LeaseService {
     private final SchedulerEventLog events;
 
     LeaseService(SchedulerState state,
+                 PeerRegistry registry,
                  SchedulerConfig config,
                  TaskFlowClock clock,
                  TaskTransitionDecisions transitions,
@@ -31,6 +36,7 @@ final class LeaseService {
                  SchedulerPersistence persistence,
                  SchedulerEventLog events) {
         this.state = state;
+        this.registry = registry;
         this.config = config;
         this.clock = clock;
         this.transitions = transitions;
@@ -55,7 +61,7 @@ final class LeaseService {
             }
             processed++;
             SchedulerState.DeadlineTarget target = poll.target();
-            if (target == null) {
+            if (target == null || extendReportedAssignment(target, now)) {
                 continue;
             }
 
@@ -83,6 +89,85 @@ final class LeaseService {
         return nextDeadline <= now ? 0L : nextDeadline - now;
     }
 
+    /**
+     * Keeps an assignment that its executor still reports. Both limits then
+     * count from the last report and end at the longest allowed run time.
+     *
+     * @return true when the due deadline needs no other handling in this cycle
+     */
+    private boolean extendReportedAssignment(SchedulerState.DeadlineTarget target, long now) {
+        TaskUnit<?> task = target.task();
+        Extension extension = extensionFor(task, now);
+        if (extension == null) {
+            return false;
+        }
+        AssignmentIdentity assignment = extension.assignment();
+        JobStateStore.DurableTransitionOutcome outcome = persistExtension(task, extension);
+        if (outcome == JobStateStore.DurableTransitionOutcome.STORAGE_FAILURE) {
+            // The work is still running, so a failed write must not end it.
+            rescheduleForLaterCycle(target, now);
+            return true;
+        }
+        if (!outcome.projectionAllowed()) {
+            return false;
+        }
+        task.extendLease(assignment, extension.leaseExpiresAtMillis());
+        state.rescheduleCurrentAssignment(
+                target,
+                extension.timeoutDueAtMillis(),
+                extension.leaseExpiresAtMillis()
+        );
+        events.info("task_lease_extended", events.assignmentTraceFields(
+                target.job().getJobId(),
+                task.getTaskId(),
+                assignment.attemptNumber(),
+                assignment.assignmentId(),
+                assignment.workerId(),
+                "lease_expires_at", extension.leaseExpiresAtMillis(),
+                "run_time_ms", now - task.getStartTime()
+        ));
+        return true;
+    }
+
+    /** Returns the later limits of a reported assignment, or null if it has none. */
+    private Extension extensionFor(TaskUnit<?> task, long now) {
+        AssignmentIdentity assignment = task.getAssignmentIdentity().orElse(null);
+        PeerInfo executor = assignment == null ? null : registry.get(assignment.workerId());
+        long reportedAt = executor == null
+                ? 0L
+                : executor.assignmentReportedAtMillis(assignment.assignmentId());
+        if (reportedAt <= 0L) {
+            return null;
+        }
+        long latestEnd = plus(task.getStartTime(), config.taskMaxRuntimeMillis());
+        long timeoutDueAt = Math.min(latestEnd, plus(reportedAt, config.taskTimeoutMillis()));
+        long leaseExpiresAt = Math.min(latestEnd, plus(reportedAt, config.taskLeaseMillis()));
+        return timeoutDueAt > now && leaseExpiresAt > now
+                ? new Extension(assignment, timeoutDueAt, leaseExpiresAt)
+                : null;
+    }
+
+    private JobStateStore.DurableTransitionOutcome persistExtension(TaskUnit<?> task,
+                                                                    Extension extension) {
+        JobStateStore store = persistence.store();
+        if (store == null || extension.leaseExpiresAtMillis() <= task.getLeaseExpiresAtMillis()) {
+            return JobStateStore.DurableTransitionOutcome.COMMITTED;
+        }
+        AssignmentIdentity assignment = extension.assignment();
+        return persistence.record(
+                "extendTaskLease",
+                task.getJobId(),
+                task.getTaskId(),
+                store.extendTaskLease(
+                        task.getTaskId(),
+                        assignment.attemptNumber(),
+                        assignment.assignmentId(),
+                        assignment.workerId(),
+                        extension.leaseExpiresAtMillis()
+                )
+        );
+    }
+
     private void processTimeout(SchedulerState.DeadlineTarget target,
                                 long now,
                                 Map<String, String> jobsToFail) {
@@ -104,6 +189,7 @@ final class LeaseService {
                         "Accepted timeout is missing assignment identity for " + task.getTaskId()
                 ));
         String assignedPeerId = task.getAssignedPeerId();
+        long startedAt = task.getStartTime();
         AttemptService.FailureResult failure = attempts.closeFailedAttempt(
                 task,
                 assignedPeerId,
@@ -123,6 +209,7 @@ final class LeaseService {
                 assignment.attemptNumber(),
                 assignment.assignmentId(),
                 assignedPeerId,
+                "run_time_ms", now - startedAt,
                 "retry_count", task.getRetryCount(),
                 "terminal_failure", failure.outcome() == TaskUnit.FailureOutcome.TERMINAL_FAILURE
         ));
@@ -139,16 +226,28 @@ final class LeaseService {
     private void processLeaseExpiry(SchedulerState.DeadlineTarget target,
                                     long now,
                                     Map<String, String> jobsToFail) {
-        LeaseExpiryResult result = expireTaskLeaseIfNeeded(target.job(), target.task(), now);
+        LeaseExpiryResult result = expireTaskLease(target.job(), target.task(), now);
         if (result.jobFailureReason() != null) {
             jobsToFail.putIfAbsent(target.job().getJobId(), result.jobFailureReason());
         }
         rescheduleForLaterCycle(target, now);
     }
 
+    /**
+     * Closes the assignment of an arriving result if its lease has passed. The
+     * lease of an assignment that its executor reported in time has not passed.
+     */
     LeaseExpiryResult expireTaskLeaseIfNeeded(EmbarrassinglyParallelJob<?, ?> job,
                                                TaskUnit<?> task,
                                                long now) {
+        return extensionFor(task, now) == null
+                ? expireTaskLease(job, task, now)
+                : LeaseExpiryResult.notHandled();
+    }
+
+    private LeaseExpiryResult expireTaskLease(EmbarrassinglyParallelJob<?, ?> job,
+                                              TaskUnit<?> task,
+                                              long now) {
         if (task.getStatus() != TaskUnit.TaskStatus.ASSIGNED
                 || task.getAssignmentIdentity().isEmpty()) {
             return LeaseExpiryResult.notHandled();
@@ -301,16 +400,21 @@ final class LeaseService {
         }
     }
 
-    private static long nextDeadlineRecheck(long nowMillis) {
-        return nowMillis >= Long.MAX_VALUE - DEADLINE_RECHECK_MILLIS
+    /** Adds two non-negative times without overflow. */
+    private static long plus(long millis, long addedMillis) {
+        return millis >= Long.MAX_VALUE - addedMillis
                 ? Long.MAX_VALUE
-                : nowMillis + DEADLINE_RECHECK_MILLIS;
+                : millis + addedMillis;
     }
 
     /** Re-indexes a still-current assignment after a deferred transition. */
     private void rescheduleForLaterCycle(SchedulerState.DeadlineTarget target, long nowMillis) {
-        long nextCheck = nextDeadlineRecheck(nowMillis);
-        state.rescheduleCurrentDeadline(target, nextCheck);
+        state.rescheduleCurrentDeadline(target, plus(nowMillis, DEADLINE_RECHECK_MILLIS));
+    }
+
+    private record Extension(AssignmentIdentity assignment,
+                             long timeoutDueAtMillis,
+                             long leaseExpiresAtMillis) {
     }
 
     record LeaseExpiryResult(boolean handled, String jobFailureReason) {

@@ -34,7 +34,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 final class RabbitMqCoordinatorConnection implements StartableCoordinatorConnection, RabbitMqBrokerConnection {
     private static final Logger LOGGER = LoggerFactory.getLogger(RabbitMqCoordinatorConnection.class);
-    private static final long HEARTBEAT_INTERVAL_MILLIS = 30_000;
+    /** One lost heartbeat must not end a task that has a limit of 60 seconds. */
+    private static final long HEARTBEAT_INTERVAL_MILLIS = 20_000;
 
     private final String peerId;
     private final String host;
@@ -142,7 +143,10 @@ final class RabbitMqCoordinatorConnection implements StartableCoordinatorConnect
 
     private void connect() {
         try {
-            RabbitMqTransportConfig config = configFor(RabbitMqTransportConfig.fromEnvironment(), host, port);
+            // An assignment stays unacknowledged until its result is published, so a
+            // smaller prefetch would leave accepted tasks waiting in RabbitMQ.
+            RabbitMqTransportConfig config = configFor(RabbitMqTransportConfig.fromEnvironment(), host, port)
+                    .withPrefetchAtLeast(workerRuntime.totalCapacityUnits());
             BrokerTransport openedTransport = transportFactory.create(config);
             if (closed.get()) {
                 openedTransport.close();

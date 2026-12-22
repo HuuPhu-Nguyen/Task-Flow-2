@@ -136,7 +136,8 @@ public class PeerExecutionEngine implements AutoCloseable {
                 snapshot.sequence(),
                 snapshot.totalCapacityUnits(),
                 snapshot.availableCapacityUnits(),
-                snapshot.maxConcurrencyByTaskType()
+                snapshot.maxConcurrencyByTaskType(),
+                snapshot.activeAssignmentIds()
         );
     }
 

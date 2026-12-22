@@ -813,6 +813,7 @@ public class RecoveryExperiment {
         return new SchedulerConfig(
                 Math.max(60_000L, leaseMillis * 10L),
                 leaseMillis,
+                defaults.taskMaxRuntimeMillis(),
                 3,
                 1_000,
                 defaults.maxActiveJobs(),

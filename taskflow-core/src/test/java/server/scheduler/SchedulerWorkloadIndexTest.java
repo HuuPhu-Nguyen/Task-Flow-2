@@ -89,6 +89,50 @@ class SchedulerWorkloadIndexTest {
     }
 
     @Test
+    void reschedulingAnAssignmentMovesBothOfItsDeadlines() {
+        FixedClock clock = new FixedClock(1_000L);
+        SchedulerState state = new SchedulerState(config(100L, 1_000L));
+        IndexedJob job = new IndexedJob("job-long");
+        TaskUnit<String> task = job.addTask("task-long", clock);
+        task.markAssigned(identity(task.getTaskId(), 1, 2_000L), 1_000L, "owner");
+        state.addActiveJob(job, "", "");
+
+        SchedulerState.DeadlineTarget due = state.pollNextDueDeadline(1_101L).target();
+        state.rescheduleCurrentAssignment(due, 1_500L, 2_400L);
+
+        assertEquals(2, state.workloadSnapshot().deadlineEntries());
+        assertEquals(1, state.workloadSnapshot().liveAssignments());
+        assertEquals(1_500L, state.nextDeadlineAtMillis());
+        assertEquals(
+                SchedulerWorkloadIndex.DeadlineKind.TASK_TIMEOUT,
+                state.pollNextDueDeadline(1_500L).target().deadline().kind()
+        );
+        assertEquals(2_400L, state.nextDeadlineAtMillis());
+        assertEquals(
+                SchedulerWorkloadIndex.DeadlineKind.LEASE_EXPIRY,
+                state.pollNextDueDeadline(2_400L).target().deadline().kind()
+        );
+    }
+
+    @Test
+    void recoveredAssignmentGetsAFullTimeLimitButKeepsItsLease() {
+        FixedClock clock = new FixedClock(1_700L);
+        SchedulerState state = new SchedulerState(config(100L, 1_000L));
+        IndexedJob job = new IndexedJob("job-recovered");
+        TaskUnit<String> task = job.addTask("task-recovered", clock);
+        task.markAssigned(identity(task.getTaskId(), 1, 2_000L), 1_000L, "owner");
+
+        state.addRecoveredJob(job, "", "", 1_700L);
+
+        assertFalse(state.pollNextDueDeadline(1_800L).consumed());
+        assertEquals(
+                SchedulerWorkloadIndex.DeadlineKind.TASK_TIMEOUT,
+                state.pollNextDueDeadline(1_801L).target().deadline().kind()
+        );
+        assertEquals(2_000L, state.nextDeadlineAtMillis());
+    }
+
+    @Test
     void staleDeadlinePopsRemainVisibleAsIndividualBatchWork() {
         SchedulerConfig config = config(100L, 1_000L);
         FixedClock clock = new FixedClock(1_000L);

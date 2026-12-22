@@ -156,6 +156,7 @@ public final class MessageValidator {
         if (pong.getCapacitySnapshotSequence() <= 0L) {
             throw invalidCapacity("PONG capacitySnapshotSequence must be positive.");
         }
+        validateActiveAssignmentIds(pong.getActiveAssignmentIds(), normalizedTypes.isEmpty());
         int totalUnits = pong.getTotalCapacityUnits();
         int availableUnits = pong.getAvailableCapacityUnits();
         Map<String, Integer> concurrency = pong.getMaxConcurrencyByTaskType();
@@ -335,13 +336,39 @@ public final class MessageValidator {
         if (instanceId == null || instanceId.isBlank()) {
             throw invalidCapacity("PONG executorInstanceId is required.");
         }
-        try {
-            String canonical = UUID.fromString(instanceId).toString();
-            if (!canonical.equalsIgnoreCase(instanceId)) {
-                throw new IllegalArgumentException("non-canonical UUID syntax");
-            }
-        } catch (IllegalArgumentException e) {
+        if (!isCanonicalUuid(instanceId)) {
             throw invalidCapacity("PONG executorInstanceId must be a UUID.");
+        }
+    }
+
+    private static void validateActiveAssignmentIds(List<String> assignmentIds,
+                                                    boolean requesterOnly) {
+        if (requesterOnly && !assignmentIds.isEmpty()) {
+            throw invalidCapacity("Requester-only PONG activeAssignmentIds must be empty.");
+        }
+        if (assignmentIds.size() > PongMessage.MAX_ACTIVE_ASSIGNMENT_IDS) {
+            throw invalidCapacity("PONG activeAssignmentIds count exceeds "
+                    + PongMessage.MAX_ACTIVE_ASSIGNMENT_IDS + ": " + assignmentIds.size());
+        }
+        Set<String> seen = new HashSet<>();
+        for (String assignmentId : assignmentIds) {
+            if (!isCanonicalUuid(assignmentId)) {
+                throw invalidCapacity("PONG activeAssignmentIds must contain only UUIDs.");
+            }
+            if (!seen.add(assignmentId.toLowerCase(Locale.ROOT))) {
+                throw invalidCapacity("PONG activeAssignmentIds contains a duplicate.");
+            }
+        }
+    }
+
+    private static boolean isCanonicalUuid(String value) {
+        if (value == null) {
+            return false;
+        }
+        try {
+            return UUID.fromString(value).toString().equalsIgnoreCase(value);
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 

@@ -23,6 +23,11 @@ interface GuiWorkerRuntime extends AutoCloseable {
         return AssignmentCacheSnapshot.empty();
     }
 
+    /** The most assignments that this runtime may hold at the same time. */
+    default int totalCapacityUnits() {
+        return 0;
+    }
+
     default PongMessage capacityHeartbeat(String peerId, String timestamp) {
         return new PongMessage(peerId, timestamp, supportedTaskTypes());
     }

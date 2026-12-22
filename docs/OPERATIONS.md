@@ -78,10 +78,28 @@ the commands to start the storage are in
 coordinator's settings with their defaults. Copy it to `config/taskflow.yml` and
 edit the copy. Environment variables override the file.
 
-A task must finish within `taskTimeoutMs`, which is 60 seconds by default. After
-that the coordinator assigns it again, and the job fails after `maxTaskRetries`
-attempts, 20 by default. Raise `taskTimeoutMs` and `taskLeaseMs` together before
-running longer tasks, such as large videos.
+A task may run for 15 minutes in one attempt, as long as its executor reports it.
+Sixty seconds after the last report, the coordinator assigns the task again. The
+job fails after `maxTaskRetries` attempts, 20 by default.
+
+Raise `taskMaxRuntimeMs` before running longer tasks, such as large videos. Two
+other limits can then stop the job:
+
+- RabbitMQ takes a task back when an executor has not confirmed it after 30
+  minutes. Raise this
+  [acknowledgement timeout](https://www.rabbitmq.com/docs/3.13/consumers#acknowledgement-timeout)
+  on the broker for longer tasks.
+- The `submit` command waits 15 minutes for its whole job. After that it stops
+  without saving the result, although the job continues.
+
+Leave `taskTimeoutMs` at 60 seconds or more, because executors report their tasks
+every 20 seconds. [ADR 0017](adr/0017-extend-limits-of-reported-tasks.md)
+explains the details.
+
+An executor runs several tasks at once. By default it has one capacity unit per
+processor; a text file uses 1 unit, a picture 2, and a video 8. If a computer has
+too little memory, set `TASKFLOW_EXECUTOR_TOTAL_CAPACITY_UNITS` to a lower number
+there.
 
 The coordinator deletes finished jobs and its outgoing messages from
 `taskflow.db` after 30 days. A deleted job's result cannot be requested again,

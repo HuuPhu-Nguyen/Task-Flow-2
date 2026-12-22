@@ -6,7 +6,10 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
+import java.util.stream.LongStream;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -386,6 +389,53 @@ class MessageValidatorTest {
                 )
         );
 
+        assertInvalidCapacity(invalidAdvertisements);
+    }
+
+    @Test
+    void acceptsActiveAssignmentsUpToTheLimit() {
+        PongMessage message = executorReporting(
+                assignmentIds(PongMessage.MAX_ACTIVE_ASSIGNMENT_IDS)
+        );
+
+        assertDoesNotThrow(() -> MessageValidator.validate(message));
+    }
+
+    @Test
+    void rejectsMalformedActiveAssignmentListsWithStructuredReason() {
+        String assignmentId = "550e8400-e29b-41d4-a716-446655440001";
+
+        assertInvalidCapacity(List.of(
+                new InvalidCapacity(
+                        executorReporting(assignmentIds(PongMessage.MAX_ACTIVE_ASSIGNMENT_IDS + 1)),
+                        "count exceeds"
+                ),
+                new InvalidCapacity(executorReporting(List.of("not-a-uuid")), "only UUIDs"),
+                new InvalidCapacity(
+                        executorReporting(List.of(
+                                assignmentId,
+                                assignmentId.toUpperCase(Locale.ROOT)
+                        )),
+                        "duplicate"
+                ),
+                new InvalidCapacity(
+                        new PongMessage(
+                                "requester-1",
+                                "2026-07-26T00:00:00Z",
+                                List.of(),
+                                EXECUTOR_INSTANCE_ID,
+                                1L,
+                                0,
+                                0,
+                                Map.of(),
+                                List.of(assignmentId)
+                        ),
+                        "must be empty"
+                )
+        ));
+    }
+
+    private static void assertInvalidCapacity(List<InvalidCapacity> invalidAdvertisements) {
         for (InvalidCapacity invalid : invalidAdvertisements) {
             MessageValidationException error = assertThrows(
                     MessageValidationException.class,
@@ -397,6 +447,26 @@ class MessageValidatorTest {
                     error.reasonCode()
             );
         }
+    }
+
+    private static PongMessage executorReporting(List<String> activeAssignmentIds) {
+        return new PongMessage(
+                "peer-1",
+                "2026-07-26T00:00:00Z",
+                List.of("TEXT_ANALYSIS"),
+                EXECUTOR_INSTANCE_ID,
+                1L,
+                8,
+                0,
+                Map.of("TEXT_ANALYSIS", 8),
+                activeAssignmentIds
+        );
+    }
+
+    private static List<String> assignmentIds(int count) {
+        return LongStream.range(0, count)
+                .mapToObj(index -> new UUID(1L, index).toString())
+                .toList();
     }
 
     private static InvalidCapacity invalidCapacity(String instanceId,

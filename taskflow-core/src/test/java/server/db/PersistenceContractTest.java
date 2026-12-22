@@ -495,6 +495,80 @@ public abstract class PersistenceContractTest {
     }
 
     @Test
+    void leaseExtensionNeedsTheExactRunningAssignmentAndSurvivesRestart()
+            throws Exception {
+        Path location = database("lease-extension");
+        String jobId = "job-lease-extension";
+        String taskId = "task-job-lease-extension-0";
+        try (StoreHandle store = openStore(location)) {
+            commitSingleTaskJob(store.state(), jobId, taskId);
+            assign(store, taskId, jobId, ASSIGNMENT_X, 100L, 1_000L);
+
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.UNKNOWN_ENTITY,
+                    store.state().extendTaskLease(
+                            "task-unknown", 1, ASSIGNMENT_X, WORKER_ID, 2_000L)
+            );
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.STALE_STATE,
+                    store.state().extendTaskLease(
+                            taskId, 2, ASSIGNMENT_X, WORKER_ID, 2_000L)
+            );
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.STALE_STATE,
+                    store.state().extendTaskLease(
+                            taskId, 1, ASSIGNMENT_Y, WORKER_ID, 2_000L)
+            );
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.STALE_STATE,
+                    store.state().extendTaskLease(
+                            taskId, 1, ASSIGNMENT_X, "executor-other", 2_000L)
+            );
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.ALREADY_APPLIED,
+                    store.state().extendTaskLease(
+                            taskId, 1, ASSIGNMENT_X, WORKER_ID, 1_000L)
+            );
+            assertCurrentAssignment(
+                    store.state(), jobId, taskId, 1, ASSIGNMENT_X, 1_000L);
+
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.COMMITTED,
+                    store.state().extendTaskLease(
+                            taskId, 1, ASSIGNMENT_X, WORKER_ID, 2_000L)
+            );
+        }
+
+        try (StoreHandle reopened = openStore(location)) {
+            assertCurrentAssignment(
+                    reopened.state(), jobId, taskId, 1, ASSIGNMENT_X, 2_000L);
+            JobStateStore.TaskAttemptRecord attempt =
+                    reopened.state().loadTaskAttempts(jobId).getFirst();
+            assertEquals(2_000L, attempt.leaseExpiresAt());
+            assertEquals(JobStateStore.TaskAttemptOutcome.RUNNING, attempt.outcome());
+
+            assertEquals(
+                    JobStateStore.ResultCommitOutcome.COMMITTED,
+                    reopened.state().commitTaskResult(
+                            taskId,
+                            1,
+                            ASSIGNMENT_X,
+                            WORKER_ID,
+                            1_500L,
+                            1_400L,
+                            "late-but-current-result"
+                    )
+            );
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.STALE_STATE,
+                    reopened.state().extendTaskLease(
+                            taskId, 1, ASSIGNMENT_X, WORKER_ID, 3_000L)
+            );
+            assertEquals("COMPLETED", requireTask(reopened.state(), jobId, taskId).status());
+        }
+    }
+
+    @Test
     void terminalStatesAreMonotonic() throws Exception {
         Path location = database("terminal-monotonic");
         String jobId = "job-terminal-monotonic";

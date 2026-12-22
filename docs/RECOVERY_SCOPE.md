@@ -113,8 +113,9 @@ Covered behavior:
 
 ## Lease-Based Restart Recovery Scope
 
-Lease-based recovery is implemented for the SQLite state store as a fixed-expiry
-task ownership model. It does not introduce multiple active coordinators,
+Lease-based recovery is implemented for the SQLite state store as a task
+ownership model whose expiry moves only while the executor reports the exact
+assignment. It does not introduce multiple active coordinators,
 external coordinator membership, or a PostgreSQL-backed locking model.
 
 The implemented contract records:
@@ -135,6 +136,8 @@ Covered behavior:
 - A task is dispatched only after its lease owner is persisted.
 - Restart with an unexpired lease does not immediately reassign the assigned
   task when its persisted attempt number, assignment UUID, and worker are valid.
+- An extended lease survives a restart. The recovered task gets a new time limit,
+  because the coordinator could not receive reports while it was down.
 - Restart with an expired lease releases assigned work for retry.
 - Restart with an incomplete legacy assignment identity releases the row even
   when its old lease deadline has not yet elapsed.
@@ -167,16 +170,16 @@ is the adapter-neutral JUnit contract for `JobStateStore` plus its transactional
 supplies the SQLite open/reopen, schema-version, previous-schema, and outbox
 fault-fixture hooks without overriding any behavioral test.
 
-The 14 inherited methods prove atomic job/task creation; exact submission
+The 15 inherited methods prove atomic job/task creation; exact submission
 replay and conflict typing; pending-only assignment; monotonic generation
 after persisted retry; assignment/outbox identity; matching, duplicate, and
 stale result classifications; terminal monotonicity; terminal job/final
-outbox identity; accepted-job restart; unexpired/expired lease restart;
-schema migration with accepted work intact; and durable outbox
-failure/publish/reopen transitions. Existing SQLite fault-injection and
-concurrency tests remain complementary adapter evidence. The reusable suite
-does not claim OS process-kill timing, broker behavior, multi-writer safety, or
-support for a second database.
+outbox identity; accepted-job restart; unexpired/expired lease restart; lease
+extension of the exact running assignment; schema migration with accepted work
+intact; and durable outbox failure/publish/reopen transitions. Existing SQLite
+fault-injection and concurrency tests remain complementary adapter evidence. The
+reusable suite does not claim OS process-kill timing, broker behavior,
+multi-writer safety, or support for a second database.
 
 ## PostgreSQL/Flyway Deferral
 

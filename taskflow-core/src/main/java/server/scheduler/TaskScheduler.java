@@ -168,6 +168,7 @@ public class TaskScheduler implements Runnable {
         AttemptService attempts = new AttemptService(state, checkedRegistry, persistence, metrics);
         LeaseService leases = new LeaseService(
                 state,
+                checkedRegistry,
                 effectiveConfig,
                 checkedClock,
                 transitions,

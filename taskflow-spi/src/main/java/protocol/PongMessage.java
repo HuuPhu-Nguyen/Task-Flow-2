@@ -1,6 +1,8 @@
 package protocol;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -8,12 +10,16 @@ import java.util.Map;
 import java.util.TreeMap;
 
 public class PongMessage extends Message {
+    /** Largest number of assignments that one capacity heartbeat may list. */
+    public static final int MAX_ACTIVE_ASSIGNMENT_IDS = 1_000;
+
     private List<String> supportedTaskTypes = List.of();
     private String executorInstanceId;
     private long capacitySnapshotSequence;
     private int totalCapacityUnits;
     private int availableCapacityUnits;
     private Map<String, Integer> maxConcurrencyByTaskType = Map.of();
+    private List<String> activeAssignmentIds = List.of();
 
     public PongMessage(String nodeId, String time) {
         this(nodeId, time, List.of());
@@ -34,6 +40,28 @@ public class PongMessage extends Message {
                        int totalCapacityUnits,
                        int availableCapacityUnits,
                        Map<String, Integer> maxConcurrencyByTaskType) {
+        this(
+                nodeId,
+                time,
+                supportedTaskTypes,
+                executorInstanceId,
+                capacitySnapshotSequence,
+                totalCapacityUnits,
+                availableCapacityUnits,
+                maxConcurrencyByTaskType,
+                List.of()
+        );
+    }
+
+    public PongMessage(String nodeId,
+                       String time,
+                       Collection<String> supportedTaskTypes,
+                       String executorInstanceId,
+                       long capacitySnapshotSequence,
+                       int totalCapacityUnits,
+                       int availableCapacityUnits,
+                       Map<String, Integer> maxConcurrencyByTaskType,
+                       List<String> activeAssignmentIds) {
         this.type = MessageType.PONG;
         this.protocolVersion = ProtocolVersions.CAPACITY_ADVERTISEMENT;
         this.nodeId = nodeId;
@@ -44,6 +72,9 @@ public class PongMessage extends Message {
         this.totalCapacityUnits = totalCapacityUnits;
         this.availableCapacityUnits = availableCapacityUnits;
         this.maxConcurrencyByTaskType = normalizeConcurrency(maxConcurrencyByTaskType);
+        this.activeAssignmentIds = activeAssignmentIds == null
+                ? List.of()
+                : List.copyOf(activeAssignmentIds);
     }
 
     public PongMessage(){
@@ -74,6 +105,17 @@ public class PongMessage extends Message {
         return maxConcurrencyByTaskType == null
                 ? Map.of()
                 : Map.copyOf(maxConcurrencyByTaskType);
+    }
+
+    /**
+     * Assignments that this executor has accepted and not finished. The list is
+     * empty for an idle executor, a requester, and an older participant.
+     */
+    public List<String> getActiveAssignmentIds() {
+        // Null entries from malformed JSON stay visible to the validator.
+        return activeAssignmentIds == null
+                ? List.of()
+                : Collections.unmodifiableList(new ArrayList<>(activeAssignmentIds));
     }
 
     private static List<String> normalizeTaskTypes(Collection<String> taskTypes) {

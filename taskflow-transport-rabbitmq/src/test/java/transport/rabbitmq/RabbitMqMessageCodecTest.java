@@ -164,7 +164,8 @@ class RabbitMqMessageCodecTest {
                 7L,
                 8,
                 5,
-                Map.of("TEXT_ANALYSIS", 4, "IMAGE_CONVERSION", 2)
+                Map.of("TEXT_ANALYSIS", 4, "IMAGE_CONVERSION", 2),
+                List.of("550e8400-e29b-41d4-a716-446655440001")
         );
 
         byte[] encoded = codec.encode(new OutboundTransportMessage(
@@ -200,6 +201,64 @@ class RabbitMqMessageCodecTest {
                 Map.of("TEXT_ANALYSIS", 4, "IMAGE_CONVERSION", 2),
                 decodedPong.getMaxConcurrencyByTaskType()
         );
+        assertEquals(
+                List.of("550e8400-e29b-41d4-a716-446655440001"),
+                decodedPong.getActiveAssignmentIds()
+        );
+    }
+
+    @Test
+    void capacityPongOfAnOlderParticipantHasNoActiveAssignmentList() {
+        JsonObject envelope = capacityPongEnvelope();
+        envelope.getAsJsonObject("message").remove("activeAssignmentIds");
+
+        PongMessage decoded = assertInstanceOf(PongMessage.class, codec.decode(
+                envelope.toString().getBytes(StandardCharsets.UTF_8),
+                TransportRoute.HEARTBEAT,
+                new NoopAcknowledgement()
+        ).message());
+
+        assertEquals(List.of(), decoded.getActiveAssignmentIds());
+    }
+
+    @Test
+    void capacityPongWithAnEmptyListEntryIsRejected() {
+        JsonObject envelope = capacityPongEnvelope();
+        envelope.getAsJsonObject("message")
+                .add("activeAssignmentIds", JsonParser.parseString("[null]"));
+
+        MessageValidationException error = assertThrows(
+                MessageValidationException.class,
+                () -> codec.decode(
+                        envelope.toString().getBytes(StandardCharsets.UTF_8),
+                        TransportRoute.HEARTBEAT,
+                        new NoopAcknowledgement()
+                )
+        );
+
+        assertEquals(
+                MessageValidator.REASON_INVALID_CAPACITY_ADVERTISEMENT,
+                error.reasonCode()
+        );
+    }
+
+    private JsonObject capacityPongEnvelope() {
+        byte[] encoded = codec.encode(new OutboundTransportMessage(
+                TransportRoute.HEARTBEAT,
+                "peer-1",
+                new PongMessage(
+                        "peer-1",
+                        "2026-07-26T00:00:00Z",
+                        List.of("TEXT_ANALYSIS"),
+                        "550e8400-e29b-41d4-a716-446655440099",
+                        1L,
+                        8,
+                        8,
+                        Map.of("TEXT_ANALYSIS", 8)
+                )
+        ));
+        return JsonParser.parseString(new String(encoded, StandardCharsets.UTF_8))
+                .getAsJsonObject();
     }
 
     @Test
