@@ -1,11 +1,12 @@
 # TF-0706 Correctness Chaos Experiment
 
-The report-grade run passed on 2026-07-28. It accepted and completed 100,000
-lightweight tasks while injecting duplicate publication, beyond-lease results,
-executor transport termination, a real RabbitMQ container restart, and a
-coordinator runtime restart. Every configured job reached `COMPLETED`, and the
-post-run SQLite audit found no duplicate authoritative success, stale success,
-lost accepted task, running attempt, or pending outbox row.
+The report-grade run last passed on 2026-12-21, through the shipped transport.
+It accepted and completed 100,000 lightweight tasks while injecting duplicate
+publication, beyond-lease results, executor transport termination, a real
+RabbitMQ container restart, and a coordinator runtime restart. Every configured
+job reached `COMPLETED`, and the post-run SQLite audit found no duplicate
+authoritative success, stale success, lost accepted task, running attempt, or
+pending outbox row.
 
 ## Reproduce
 
@@ -16,7 +17,7 @@ project for Java 21.
 From a clean checkout of the tested commit:
 
 ```powershell
-git checkout e03dc91a9c1015be3086bdb81c6034b03661f2c3
+git checkout 21bbf22eb2e6fa71cff43d1b2d9b77ce93dcca21
 git status --short
 .\scripts\verify-correctness-chaos.ps1
 ```
@@ -48,17 +49,20 @@ Generated raw evidence is intentionally ignored under
 
 | Item | Recorded value |
 |---|---|
-| Tested commit | `e03dc91a9c1015be3086bdb81c6034b03661f2c3` |
+| Tested commit | `21bbf22eb2e6fa71cff43d1b2d9b77ce93dcca21`, recorded as `7c09028c8b758f56b82a68c7892c2399fc59c143` |
 | Worktree / report grade | Clean / `true` |
-| Date and time zone | 2026-07-28, SE Asia Standard Time (UTC+07:00) |
-| OS | Windows 11, JVM-reported `10.0.26200.0`, X64 |
+| Date and time zone | 2026-12-21, Eastern Standard Time (UTC-05:00) |
+| OS | Windows 11, JVM-reported `10.0.26300.0`, X64 |
 | CPU | 13th Gen Intel Core i5-13500HX, 20 logical processors |
 | Physical memory | 68,425,736,192 bytes |
 | Java | Oracle Java `25.0.2`, HotSpot 64-bit Server VM |
 | Maven | Wrapper-managed Apache Maven `3.9.9` |
-| Docker Engine | `29.6.1` |
+| Docker Engine | `29.8.0` |
 | Experiment JVM | `-Xms256m -Xmx2g` |
 | RabbitMQ / Toxiproxy images | `rabbitmq:3.13-management`, `ghcr.io/shopify/toxiproxy:2.12.0` |
+
+The commit message was edited after the run, which changed the commit ID but no
+files. Both IDs have the file tree `5f89cc24500e6bddc18a0f9d65dbe28b821d3dd9`.
 
 ## Configuration
 
@@ -79,9 +83,10 @@ Generated raw evidence is intentionally ignored under
 | Convergence timeout | 1,800 seconds |
 
 The seed deterministically selects duplicate, delayed, poison, and termination
-ordinals. Assignment and result fixtures publish the production JSON protocol
-as persistent messages over predeclared RabbitMQ routes and wait for publisher
-confirms. Production RabbitMQ consumers, retry/quarantine topology,
+ordinals. Assignments, including injected duplicates, are published by the
+shipped `RabbitMqSchedulerOutput`, and results by each executor's own
+`RabbitMqTransport`, as persistent messages with publisher confirms.
+Production RabbitMQ consumers, retry/quarantine topology,
 `TaskScheduler`, SQLite `DatabaseManager`, transactional outbox, fencing,
 startup recovery, and capacity ledger remain in the exercised path.
 
@@ -105,19 +110,20 @@ waits for durable convergence.
 | Successes whose attempt/assignment differs from the task authority | 0 |
 | Remaining `RUNNING` attempts | 0 |
 | Duplicate assignment / result publications | 5,000 / 5,000 |
-| Scheduler duplicate / stale-result classifications | 4,945 / 1,373 |
+| Scheduler duplicate / stale-result classifications | 4,949 / 1,238 |
 | Delayed results published | 1,000 |
 | Executor / broker / coordinator restarts | 10 / 1 / 1 |
-| Pending outbox rows observed during broker outage | 23 |
+| Completed tasks when the broker / coordinator restarted | 99,778 / 99,778 |
+| Pending outbox rows observed during broker outage | 9 |
 | Pending outbox rows after recovery | 0 |
 | Poison deliveries / quarantined messages | 3 / 1 |
 | Minimum sampled active-task count | 0 |
 | Capacity projection validity | Valid throughout sampled run |
-| Harness / Surefire / wrapper wall time | 931.768 s / 935.5 s / 945.6 s |
+| Harness / Surefire / wrapper wall time | 994.084 s / 998.4 s / 1,009 s |
 
-An independent read-only JDBC query after the wrapper completed found schema
+An independent read-only SQLite query after the wrapper completed found schema
 version 14, 400 completed jobs, 100,000 completed tasks, 100,000 succeeded
-attempts, 1,340 `RETRY_SCHEDULED` attempts, 101,340 assignment-outbox rows, 400
+attempts, 1,200 `RETRY_SCHEDULED` attempts, 101,200 assignment-outbox rows, 400
 final-result-outbox rows, and all three schema-v14 query indexes. The same query
 returned zero non-completed jobs/tasks, missing task results, tasks with a
 non-singleton success set, stale authoritative successes, running attempts,
@@ -137,13 +143,26 @@ only 34,462 completed tasks. Per-result finalization queried `tasks.job_id`
 without an index, repeatedly scanning the entire accepted task table; the
 experiment also sampled a full-table progress count every 25 ms.
 
-The tested commit adds SQLite schema v14 query indexes for job-scoped task and
-attempt reads and pending-outbox replay, with clean-schema and v13 migration
-coverage. It also changes only the experiment's progress sampling interval to
-one second. A 10,000-task calibration fell from 137.353 seconds to 111.011
-seconds, and the report-grade workload then completed in 931.768 seconds.
-These measurements explain and validate the blocking fix; they are not a
-general throughput or scaling claim.
+Commit `e03dc91a9c1015be3086bdb81c6034b03661f2c3` added SQLite schema v14 query
+indexes for job-scoped task and attempt reads and pending-outbox replay, with
+clean-schema and v13 migration coverage. It also changed only the experiment's
+progress sampling interval to one second. A 10,000-task calibration fell from
+137.353 seconds to 111.011 seconds, and the 2026-07-28 report-grade workload
+then completed in 931.768 seconds. These measurements explain and validate the
+blocking fix; they are not a general throughput or scaling claim.
+
+## Harness change on 2026-12-21
+
+Earlier runs published assignments and results through a second, test-only
+connection without mandatory-route detection. When the shipped publisher
+stopped waiting 250 ms after each message, a 10,000-task run of that harness
+failed: after the broker restart, the extra connection recovered later than the
+consumer, and failed deliveries used up their retries. It quarantined 74
+messages instead of the one injected poison message.
+
+The shipped participant consumes and publishes on one connection, so the harness
+now does the same. Reduced 10,000-task runs passed for seeds `1`, `20261221`,
+and `987654321` before this report-grade run.
 
 ## Scope and limitations
 
@@ -158,6 +177,10 @@ general throughput or scaling claim.
 - Executors are synchronous, test-only lightweight fixtures. They exercise
   real broker delivery, protocol encoding, confirms, scheduler persistence,
   leases, fencing, and recovery, but not plugin CPU/native-library behavior.
+- The restart thresholds are minimums. The broker restart also waits for all
+  ten executor terminations, and this seed places the last one near the end.
+  Both restarts therefore ran at 99,778 completed tasks with 41 jobs still
+  open, so this run does not show a restart in the middle of a large backlog.
 - Payloads remain broker-sized and do not exercise MinIO or object-orphan
   collection. Payload-integrity and object-lifecycle claims rely on their
   separate contract and crash-window evidence.

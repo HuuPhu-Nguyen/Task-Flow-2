@@ -1,14 +1,14 @@
 # TF-0708 Recovery Experiment
 
-The report-grade run passed on 2026-07-29. On this host, the production
-liveness monitor detected stopped executor-role heartbeats in 90.013 seconds,
-the scheduler reassigned an expired lease in 22 ms, and coordinator startup
-reconstructed 1,000, 10,000, and 100,000 persisted tasks in 78.814 ms,
-345.555 ms, and 2.657 seconds. A real RabbitMQ restart followed by delivery
-and durable publication of 100 pending rows took 34.736 seconds. Separate
-steady-state outbox replay delivered and marked 500 rows at 3.821 rows/s, and
-the production orphan collector deleted 1,000 MinIO objects at
-374.977 objects/s.
+The report-grade run was last measured on 2026-12-21. On this host, the
+production liveness monitor detected stopped executor-role heartbeats in
+90.002 seconds, the scheduler reassigned an expired lease in 28 ms, and
+coordinator startup reconstructed 1,000, 10,000, and 100,000 persisted tasks in
+57.466 ms, 239.069 ms, and 2.026 seconds. A real RabbitMQ restart followed by
+delivery and durable publication of 100 pending rows took 11.351 seconds.
+Separate steady-state outbox replay delivered and marked 500 rows at
+510.746 rows/s, and the production orphan collector deleted 1,000 MinIO objects
+at 419.446 objects/s.
 
 These are one-host observations with explicitly bounded fixtures, not
 recovery SLOs or production-capacity claims.
@@ -19,10 +19,15 @@ Prerequisites are Git, Docker Engine, PowerShell 5.1 or newer, and a JDK
 version 21 or newer on `PATH`. From a clean checkout of the measured harness:
 
 ```powershell
-git checkout 9b313fd2794039a23cf2623d21d1c67a4a058908
+git checkout 21bbf22eb2e6fa71cff43d1b2d9b77ce93dcca21
 git status --short
 .\scripts\verify-recovery.ps1
 ```
+
+The measured commit uses the official MinIO image, which is no longer on Docker
+Hub, so that checkout runs only where the image is already cached. Later commits
+use `pgsty/silo`, a maintained MinIO fork. The object cleanup rate has not been
+remeasured with it.
 
 The [PowerShell verifier](../../scripts/verify-recovery.ps1) rejects a dirty
 report-grade checkout, changed workload constants, invalid bounded inputs, or
@@ -59,29 +64,33 @@ Generated raw evidence is intentionally ignored under
 
 The report bundle contained 21 checksummed files. Independent recalculation
 matched every entry. The manifest file itself had SHA-256
-`5bf8b57d3375fe469e51f54a524edf23b39c069492b0a5fe493d9e51cacd04ac`.
+`ac3ae79c861ffab48647b777b815828ced5003dbc6569481f3ae7c5f60ae741c`.
 
 ## Tested revision and environment
 
 | Item | Recorded value |
 |---|---|
-| Harness commit | `9b313fd2794039a23cf2623d21d1c67a4a058908` |
+| Tested commit | `21bbf22eb2e6fa71cff43d1b2d9b77ce93dcca21`, recorded as `7c09028c8b758f56b82a68c7892c2399fc59c143` |
 | Worktree / report grade | Clean / `true` |
-| Start time | 2026-07-29 13:22:08 UTC+07:00 |
-| Time zone | SE Asia Standard Time |
-| OS | Windows 11, JVM-reported `10.0.26200.0`, X64 |
+| Start time | 2026-12-21 22:27:30 UTC-05:00 |
+| Time zone | Eastern Standard Time |
+| OS | Windows 11, JVM-reported `10.0.26300.0`, X64 |
 | CPU | 13th Gen Intel Core i5-13500HX, 20 logical processors |
 | Physical memory | 68,425,736,192 bytes (63.73 GiB) |
 | Java | Oracle Java `25.0.2` LTS, HotSpot 64-bit Server VM |
 | Compiler target | Java release 21 |
 | Maven | Wrapper-managed Apache Maven `3.9.9` |
-| Docker Engine | `29.6.1` |
+| Docker Engine | `29.8.0` |
 | Harness JVM | `-Xms256m -Xmx2g` |
 | RabbitMQ | `rabbitmq:3.13-management` |
 | Stable broker endpoint | `ghcr.io/shopify/toxiproxy:2.12.0` |
 | Object store | `minio/minio:RELEASE.2025-04-22T22-12-26Z` |
+| Other host load | Four unrelated Kubernetes node containers on the same Docker Engine |
 
-The complete wrapper took 296.191 seconds, including Maven startup, all
+The commit message was edited after the run, which changed the commit ID but no
+files. Both IDs have the file tree `5f89cc24500e6bddc18a0f9d65dbe28b821d3dd9`.
+
+The complete wrapper took 141.946 seconds, including Maven startup, all
 fixtures, container lifecycle, validation, and checksum generation. Wrapper
 time is not used to calculate any recovery or throughput metric.
 
@@ -147,28 +156,36 @@ The reported measurements mean:
 
 | Required measurement | Fixture | Result |
 |---|---:|---:|
-| Worker failure detection | 90,000 ms timeout | 90,012.642 ms |
-| Lease expiry to reassignment | generation 1 to 2 | 22.000 ms |
-| Coordinator restart recovery | 1,000 tasks | 78.814 ms |
-| Persisted-task recovery | 10,000 tasks | 345.555 ms |
-| Persisted-task recovery | 100,000 tasks | 2,656.545 ms |
-| RabbitMQ restart recovery | restart + 100-row drain | 34,736.486 ms |
-| Outbox replay | 500 rows | 130,868.936 ms / 3.821 rows/s |
-| Object-orphan cleanup | 1,000 objects | 2,666.832 ms / 374.977 objects/s |
+| Worker failure detection | 90,000 ms timeout | 90,001.886 ms |
+| Lease expiry to reassignment | generation 1 to 2 | 28.000 ms |
+| Coordinator restart recovery | 1,000 tasks | 57.466 ms |
+| Persisted-task recovery | 10,000 tasks | 239.069 ms |
+| Persisted-task recovery | 100,000 tasks | 2,026.138 ms |
+| RabbitMQ restart recovery | restart + 100-row drain | 11,350.520 ms |
+| Outbox replay | 500 rows | 978.960 ms / 510.746 rows/s |
+| Object-orphan cleanup | 1,000 objects | 2,384.099 ms / 419.446 objects/s |
 
 Persisted fixture setup and recovery remained separate:
 
 | Fixture | Seed time | Recovery time | Recovered jobs / tasks |
 |---|---:|---:|---:|
-| Coordinator restart | 51.668 ms | 78.814 ms | 4 / 1,000 |
-| Persisted 10,000 | 192.389 ms | 345.555 ms | 40 / 10,000 |
-| Persisted 100,000 | 1,515.480 ms | 2,656.545 ms | 400 / 100,000 |
+| Coordinator restart | 44.056 ms | 57.466 ms | 4 / 1,000 |
+| Persisted 10,000 | 140.269 ms | 239.069 ms | 40 / 10,000 |
+| Persisted 100,000 | 1,067.071 ms | 2,026.138 ms | 400 / 100,000 |
 
 The RabbitMQ value is dominated by real broker stop/start, readiness, client
-recovery, and confirmed replay. The separate 3.821 rows/s value exposes the
-current production publisher's per-row mandatory-return/confirm path on this
-local broker; it must not be interpreted as SQLite insert capacity or a
-batched broker-publish limit.
+recovery, and confirmed replay. The separate 510.746 rows/s value is the
+production publisher's serial path on this local broker: one mandatory publish,
+one confirm, and one SQLite publication mark per row. It must not be interpreted
+as SQLite insert capacity or a batched broker-publish limit.
+
+The 2026-07-29 run at `9b313fd2794039a23cf2623d21d1c67a4a058908` measured
+3.821 rows/s for the same 500-row replay and 34,736.486 ms for the same broker
+restart, because the publisher then waited 250 ms after every confirmed
+message. The tested commit removes that wait; the
+[scaling report](scaling.md#before-and-after-the-publish-wait-fix) explains why
+it was not needed. The remaining measurements do not depend on that wait, so
+this fix does not explain their changes since that run.
 
 ## Integrity audit
 
@@ -191,10 +208,10 @@ queries agreed:
 
 The delivery artifact contained exactly 600 identities, the orphan artifact
 exactly 1,000 keys, and the lease CSV one header plus two assignment rows.
-Generation 1 expired at epoch millisecond `1785306227555`; generation 2 was
-captured at `1785306227577`, matching the reported 22 ms delay. All
-Testcontainers resources exited after the run, and the verifier driver
-recorded no stderr.
+Generation 1 expired at epoch millisecond `1797910149665`; generation 2 was
+captured at `1797910149693`, matching the reported 28 ms delay. All
+Testcontainers resources exited after the run. The RabbitMQ client logged
+failed reconnect attempts while the broker was stopped, as expected.
 
 ## Scope and limitations
 
