@@ -68,7 +68,9 @@ git diff-tree --check --no-commit-id --root -r HEAD
 
 Push-integration starts a `rabbitmq:3.13-management` service for the opt-in
 live adapter suites. Testcontainers separately owns the reusable
-RabbitMQ/Toxiproxy and MinIO instances. The selector includes:
+RabbitMQ/Toxiproxy and MinIO instances; the MinIO image is the
+[maintained fork](PAYLOAD_STORAGE.md#local-minio-environment) this repository
+pins. The selector includes:
 
 - `DatabaseManagerTest` and `SqlitePersistenceContractTest`;
 - `MinioObjectStoreContractTest`;

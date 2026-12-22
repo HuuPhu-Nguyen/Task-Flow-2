@@ -19,7 +19,8 @@ services:
       retries: 12
 
   minio:
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    # MinIO withdrew its public images. Silo is a maintained, compatible fork.
+    image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z
     profiles: ["object-store"]
     ports:
       - "9000:9000"
@@ -33,7 +34,7 @@ services:
         set -eu
         : "$${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}"
         : "$${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
-        exec minio server /data --console-address ":9001"
+        exec silo server /data --console-address ":9001"
     volumes:
       - taskflow-minio-data:/data
     healthcheck:
@@ -44,7 +45,7 @@ services:
       start_period: 5s
 
   minio-init:
-    image: minio/mc:RELEASE.2025-05-21T01-59-54Z
+    image: pgsty/mc:RELEASE.2026-12-16T00-00-00Z
     profiles: ["object-store"]
     depends_on:
       minio:

@@ -83,8 +83,9 @@ class CrashWindowMatrixTest {
             DockerImageName.parse("rabbitmq:3.13-management");
     private static final DockerImageName TOXIPROXY_IMAGE =
             DockerImageName.parse("ghcr.io/shopify/toxiproxy:2.12.0");
-    private static final String MINIO_IMAGE =
-            "minio/minio:RELEASE.2025-04-22T22-12-26Z";
+    private static final DockerImageName MINIO_IMAGE =
+            DockerImageName.parse("pgsty/silo:RELEASE.2026-12-16T00-00-00Z")
+                    .asCompatibleSubstituteFor("minio/minio");
     private static final int TOXIPROXY_AMQP_PORT = 8_666;
     private static final long PROCESS_SIGNAL_TIMEOUT_SECONDS = 30L;
     private static final long DELIVERY_TIMEOUT_SECONDS = 15L;

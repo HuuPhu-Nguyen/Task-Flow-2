@@ -297,7 +297,7 @@ try {
         "coordinator-harness JVM flags: $CoordinatorJvmFlags",
         "RabbitMQ image: rabbitmq:3.13-management",
         "Toxiproxy image: ghcr.io/shopify/toxiproxy:2.12.0",
-        "MinIO image: minio/minio:RELEASE.2025-04-22T22-12-26Z",
+        "MinIO image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z",
         "",
         "java -version:",
         $JavaVersion,

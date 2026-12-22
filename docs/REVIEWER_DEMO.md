@@ -24,8 +24,8 @@ From the repository root:
 ```
 
 That one command uses the Maven wrapper and starts disposable
-`rabbitmq:3.13-management` and
-`minio/minio:RELEASE.2025-04-22T22-12-26Z` Testcontainers. It exits nonzero if
+`rabbitmq:3.13-management` and `pgsty/silo:RELEASE.2026-12-16T00-00-00Z`
+Testcontainers; Silo is a maintained MinIO fork. It exits nonzero if
 a trace line changes, a durable or delivery assertion fails, the broker
 settlement is incomplete, or the scenario takes five minutes or more after the
 dependencies report ready.

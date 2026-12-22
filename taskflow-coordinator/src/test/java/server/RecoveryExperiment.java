@@ -87,8 +87,9 @@ public class RecoveryExperiment {
     private static final String REQUESTER_ID = "recovery-requester";
     private static final String EXECUTOR_ID = "recovery-executor";
     private static final String COORDINATOR_ID = "COORDINATOR_recovery";
-    private static final String MINIO_IMAGE =
-            "minio/minio:RELEASE.2025-04-22T22-12-26Z";
+    private static final DockerImageName MINIO_IMAGE =
+            DockerImageName.parse("pgsty/silo:RELEASE.2026-12-16T00-00-00Z")
+                    .asCompatibleSubstituteFor("minio/minio");
     private static final DockerImageName RABBITMQ_IMAGE =
             DockerImageName.parse("rabbitmq:3.13-management");
     private static final DockerImageName TOXIPROXY_IMAGE =

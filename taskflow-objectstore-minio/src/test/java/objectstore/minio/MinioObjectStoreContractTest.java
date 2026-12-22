@@ -23,6 +23,7 @@ import protocol.PayloadLimits;
 import protocol.TaskAssignMessage;
 import org.rnorth.ducttape.unreliables.Unreliables;
 import org.testcontainers.containers.MinIOContainer;
+import org.testcontainers.utility.DockerImageName;
 
 import javax.imageio.ImageIO;
 import java.awt.Color;
@@ -51,7 +52,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MinioObjectStoreContractTest extends ObjectStoreContractTest {
-    private static final String IMAGE = "minio/minio:RELEASE.2025-04-22T22-12-26Z";
+    private static final DockerImageName IMAGE = DockerImageName
+            .parse("pgsty/silo:RELEASE.2026-12-16T00-00-00Z")
+            .asCompatibleSubstituteFor("minio/minio");
     private static final String BUCKET = "taskflow-contract-" + UUID.randomUUID();
     private static final MinIOContainer MINIO = new MinIOContainer(IMAGE);
 

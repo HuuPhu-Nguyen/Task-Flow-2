@@ -12,6 +12,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.MinIOContainer;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
+import org.testcontainers.utility.DockerImageName;
 import protocol.JobResultMessage;
 import protocol.JobResultRequestMessage;
 import protocol.JobSubmitMessage;
@@ -76,8 +77,9 @@ import static org.junit.jupiter.api.Assertions.fail;
 class ReviewerDemoTest {
     private static final String ENABLED_PROPERTY = "taskflow.reviewer.demo";
     private static final String RABBITMQ_IMAGE = "rabbitmq:3.13-management";
-    private static final String MINIO_IMAGE =
-            "minio/minio:RELEASE.2025-04-22T22-12-26Z";
+    private static final DockerImageName MINIO_IMAGE =
+            DockerImageName.parse("pgsty/silo:RELEASE.2026-12-16T00-00-00Z")
+                    .asCompatibleSubstituteFor("minio/minio");
     private static final String MINIO_BUCKET = "taskflow-reviewer-demo";
     private static final String REQUESTER_ID = "reviewer-requester";
     private static final String WORKER_A = "reviewer-worker-a";

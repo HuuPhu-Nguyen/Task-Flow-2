@@ -72,7 +72,11 @@ Bucket creation remains an operator/deployment action.
 
 ## Local MinIO Environment
 
-The opt-in `object-store` Compose profile provides a pinned MinIO server,
+MinIO, Inc. withdrew its public server and client images in 2026. TaskFlow uses
+pinned `pgsty/silo` and `pgsty/mc` images instead, a community-maintained,
+S3-compatible MinIO fork. Tests described as using MinIO run against that fork.
+
+The opt-in `object-store` Compose profile provides the pinned server,
 persistent `taskflow-minio-data` volume, native health check, and idempotent
 private-bucket initializer. Export server credentials before starting it:
 
