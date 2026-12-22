@@ -896,7 +896,9 @@ class CrashWindowMatrixTest {
             DatabaseManager database,
             String taskId
     ) {
-        return database.loadRunningJobsForResume().stream()
+        JobStateStore.RecoveryLoadResult load = database.loadRunningJobsForResume();
+        assertTrue(load.loaded());
+        return load.jobs().stream()
                 .flatMap(job -> job.tasks().stream())
                 .filter(task -> taskId.equals(task.taskId()))
                 .findFirst()

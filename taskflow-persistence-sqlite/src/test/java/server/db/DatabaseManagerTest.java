@@ -406,7 +406,7 @@ class DatabaseManagerTest {
             assertEquals(ASSIGNMENT_ID, task.assignmentId());
             assertEquals(
                     "first-result",
-                    db.loadRunningJobsForResume().getFirst().tasks().getFirst().resultPayload()
+                    loadedJobs(db).getFirst().tasks().getFirst().resultPayload()
             );
             List<JobStateStore.TaskAttemptRecord> attempts = db.loadTaskAttempts("job-result-once");
             assertEquals(1, attempts.size());
@@ -445,7 +445,7 @@ class DatabaseManagerTest {
             );
 
             assertEquals("FINALIZING", db.getJobHistory().getFirst().status());
-            JobStateStore.ResumableTaskState restored = db.loadRunningJobsForResume()
+            JobStateStore.ResumableTaskState restored = loadedJobs(db)
                     .getFirst()
                     .tasks()
                     .getFirst();
@@ -544,7 +544,7 @@ class DatabaseManagerTest {
             assertEquals(SECOND_ASSIGNMENT_ID, afterOldResult.assignmentId());
             assertEquals("peer-a", afterOldResult.assignedPeerId());
             assertEquals(900L, afterOldResult.leaseExpiresAt());
-            assertNull(db.loadRunningJobsForResume().getFirst().tasks().getFirst().resultPayload());
+            assertNull(loadedJobs(db).getFirst().tasks().getFirst().resultPayload());
 
             assertEquals(
                     JobStateStore.ResultCommitOutcome.COMMITTED,
@@ -557,7 +557,7 @@ class DatabaseManagerTest {
             assertEquals(JobStateStore.TaskAttemptOutcome.SUCCEEDED, attempts.get(1).outcome());
             assertEquals(
                     "current-result",
-                    db.loadRunningJobsForResume().getFirst().tasks().getFirst().resultPayload()
+                    loadedJobs(db).getFirst().tasks().getFirst().resultPayload()
             );
         }
     }
@@ -616,7 +616,7 @@ class DatabaseManagerTest {
                             Map.of("objectReference", firstAttemptReference)
                     )
             );
-            assertNull(db.loadRunningJobsForResume()
+            assertNull(loadedJobs(db)
                     .getFirst().tasks().getFirst().resultPayload());
 
             assertEquals(
@@ -646,7 +646,7 @@ class DatabaseManagerTest {
         }
 
         try (DatabaseManager restarted = new DatabaseManager(dbPath.toString())) {
-            Object restored = restarted.loadRunningJobsForResume()
+            Object restored = loadedJobs(restarted)
                     .getFirst().tasks().getFirst().resultPayload();
             assertInstanceOf(Map.class, restored);
             Object nested = ((Map<?, ?>) restored).get("objectReference");
@@ -941,7 +941,7 @@ class DatabaseManagerTest {
             JobStateStore.TaskAttemptRecord attempt = db.loadTaskAttempts("job-result-storage").getFirst();
             assertEquals(JobStateStore.TaskAttemptOutcome.RUNNING, attempt.outcome());
             assertEquals(0L, attempt.finishedAt());
-            assertNull(db.loadRunningJobsForResume().getFirst().tasks().getFirst().resultPayload());
+            assertNull(loadedJobs(db).getFirst().tasks().getFirst().resultPayload());
 
             try (Connection triggerConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                  Statement statement = triggerConnection.createStatement()) {
@@ -1023,7 +1023,7 @@ class DatabaseManagerTest {
                     JobStateStore.TaskAttemptOutcome.SUCCEEDED,
                     db.loadTaskAttempts("job-finalizing-intent").getFirst().outcome()
             );
-            assertEquals(1, db.loadRunningJobsForResume().size());
+            assertEquals(1, loadedJobs(db).size());
             assertTrue(db.loadPendingBrokerOutbox(10).isEmpty());
         }
     }
@@ -2454,7 +2454,7 @@ class DatabaseManagerTest {
             assertEquals(ASSIGNMENT_ID, task.assignmentId());
 
             JobStateStore.ResumableTaskState resumedTask =
-                    db.loadRunningJobsForResume().getFirst().tasks().getFirst();
+                    loadedJobs(db).getFirst().tasks().getFirst();
             assertEquals("ASSIGNED", resumedTask.status());
             assertEquals("peer-1", resumedTask.assignedPeerId());
             assertEquals(100L, resumedTask.startedAt());
@@ -2644,7 +2644,7 @@ class DatabaseManagerTest {
             db.markTaskAssigned("task-job-resume-0", "peer-1", 123L);
             assertTrue(db.markTaskCompleted("task-job-resume-0", 456L, 333L, "result-alpha"));
 
-            List<JobStateStore.ResumableJobState> jobs = db.loadRunningJobsForResume();
+            List<JobStateStore.ResumableJobState> jobs = loadedJobs(db);
             assertEquals(1, jobs.size());
             JobStateStore.ResumableJobState job = jobs.getFirst();
             assertEquals("job-resume", job.jobId());
@@ -2668,6 +2668,44 @@ class DatabaseManagerTest {
             assertNull(pending.resultPayload());
         } finally {
             db.close();
+        }
+    }
+
+    @Test
+    void emptyRecoveryLoadIsLoadedWithNoJobs() throws Exception {
+        Path dbPath = tempDir.resolve("taskflow-empty-recovery-load.db");
+        try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
+            JobStateStore.RecoveryLoadResult load = db.loadRunningJobsForResume();
+
+            assertEquals(JobStateStore.RecoveryLoadOutcome.LOADED, load.outcome());
+            assertTrue(load.loaded());
+            assertTrue(load.jobs().isEmpty());
+        }
+    }
+
+    @Test
+    void recoveryLoadClassifiesNestedTaskReadFailureWithoutReturningPartialSuccess() throws Exception {
+        Path dbPath = tempDir.resolve("taskflow-failed-recovery-load.db");
+        try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
+            assertTrue(db.insertJobWithTasks(
+                    "job-unreadable-tasks",
+                    "TEST_TASK",
+                    "requester-1",
+                    1,
+                    List.of("task-job-unreadable-tasks-0")
+            ));
+            assertEquals(1, loadedJobs(db).size());
+            try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                 Statement statement = connection.createStatement()) {
+                statement.execute("PRAGMA foreign_keys=OFF");
+                statement.execute("DROP TABLE tasks");
+            }
+
+            JobStateStore.RecoveryLoadResult load = db.loadRunningJobsForResume();
+
+            assertEquals(JobStateStore.RecoveryLoadOutcome.STORAGE_FAILURE, load.outcome());
+            assertFalse(load.loaded());
+            assertTrue(load.jobs().isEmpty());
         }
     }
 
@@ -3016,7 +3054,7 @@ class DatabaseManagerTest {
                             "v1:cannot-reconstruct"
                     ).outcome()
             );
-            JobStateStore.ResumableTaskState task = migrated.loadRunningJobsForResume()
+            JobStateStore.ResumableTaskState task = loadedJobs(migrated)
                     .getFirst()
                     .tasks()
                     .getFirst();
@@ -3147,6 +3185,12 @@ class DatabaseManagerTest {
         } finally {
             db.close();
         }
+    }
+
+    private static List<JobStateStore.ResumableJobState> loadedJobs(DatabaseManager db) {
+        JobStateStore.RecoveryLoadResult load = db.loadRunningJobsForResume();
+        assertTrue(load.loaded());
+        return load.jobs();
     }
 
     private static BrokerOutboxStore.OutboxMessage taskAssignmentOutboxTemplate(String peerId,

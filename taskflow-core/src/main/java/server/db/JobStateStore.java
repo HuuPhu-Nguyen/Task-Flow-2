@@ -229,6 +229,42 @@ public interface JobStateStore {
                              List<ResumableTaskState> tasks) {
     }
 
+    /**
+     * Separates "the database holds no unfinished jobs" from "the database
+     * could not be read".
+     */
+    enum RecoveryLoadOutcome {
+        LOADED,
+        STORAGE_FAILURE
+    }
+
+    /**
+     * All unfinished jobs, or a failure without any jobs. Callers must check
+     * {@link #loaded()} or {@link #outcome()} before they use {@link #jobs()}.
+     */
+    record RecoveryLoadResult(RecoveryLoadOutcome outcome,
+                              List<ResumableJobState> jobs) {
+        public RecoveryLoadResult {
+            outcome = outcome == null ? RecoveryLoadOutcome.STORAGE_FAILURE : outcome;
+            jobs = jobs == null ? List.of() : List.copyOf(jobs);
+            if (outcome == RecoveryLoadOutcome.STORAGE_FAILURE && !jobs.isEmpty()) {
+                throw new IllegalArgumentException("A failed recovery load cannot contain jobs.");
+            }
+        }
+
+        public static RecoveryLoadResult loaded(List<ResumableJobState> jobs) {
+            return new RecoveryLoadResult(RecoveryLoadOutcome.LOADED, jobs);
+        }
+
+        public static RecoveryLoadResult storageFailure() {
+            return new RecoveryLoadResult(RecoveryLoadOutcome.STORAGE_FAILURE, List.of());
+        }
+
+        public boolean loaded() {
+            return outcome == RecoveryLoadOutcome.LOADED;
+        }
+    }
+
     record CompletedJobResultState(String jobId,
                                    String taskType,
                                    String requesterTokenHash,
@@ -490,10 +526,11 @@ public interface JobStateStore {
     /**
      * Loads resumable nonterminal jobs. Implementations with a durable
      * finalization state include both ordinary running work and jobs whose
-     * committed task results are ready for terminal aggregation.
+     * committed task results are ready for terminal aggregation. A store that
+     * cannot read every job and task returns a storage failure, never a part.
      */
-    default List<ResumableJobState> loadRunningJobsForResume() {
-        return List.of();
+    default RecoveryLoadResult loadRunningJobsForResume() {
+        return RecoveryLoadResult.storageFailure();
     }
 
     default Optional<CompletedJobResultState> loadCompletedJobResult(String jobId) {

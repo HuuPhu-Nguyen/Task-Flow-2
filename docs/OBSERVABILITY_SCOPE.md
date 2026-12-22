@@ -78,13 +78,12 @@ remains in structured logs.
 | `taskflow_orphan_outputs_total` | counter | deletion operations | Output deletions completed after authoritative orphan classification. |
 | `taskflow_assignment_latency_seconds` | histogram | seconds | Time from the task's current pending eligibility timestamp to authoritative assignment creation. |
 | `taskflow_result_commit_latency_seconds` | histogram | seconds | Time from assignment start to authoritative task-result commit. |
-| `taskflow_recovery_duration_seconds` | histogram | seconds | Successful SQLite startup recovery duration. A run with unavailable or failed recovery contributes no observation. |
+| `taskflow_recovery_duration_seconds` | histogram | seconds | Successful SQLite startup recovery duration. Startup stops after a failed recovery, so such a run contributes no observation. |
 
-If SQLite is disabled, unavailable, or cannot answer the scrape-time outbox
-aggregate, both outbox gauges are emitted as `NaN`, rather than presenting an
-unknown observation as zero. All other metric reads are process-local
-snapshots. Metrics do not alter scheduler decisions, broker settlement, or
-durable state.
+If SQLite cannot answer the scrape-time outbox aggregate, both outbox gauges
+are emitted as `NaN`, rather than presenting an unknown observation as zero. All
+other metric reads are process-local snapshots. Metrics do not alter scheduler
+decisions, broker settlement, or durable state.
 
 ## Current Event Map
 
@@ -286,8 +285,13 @@ Final result delivery and abandoned states:
 
 Persistence and recovery:
 
-- `database_initialized`, `database_unavailable`, and `database_disabled`
-  record whether SQLite history is available for the coordinator run.
+- `database_initialized` records that SQLite opened. `database_unavailable`
+  records that it could not be opened or that recovery stopped with an error,
+  and `database_disabled` records that recovery could not reconcile every
+  unfinished job. Each of the last two ends coordinator startup before the
+  scheduler and consumers become operational.
+- `running_job_recovery_load_failed` records that SQLite could not return the
+  complete set of unfinished jobs. No job is changed.
 - `running_job_resumed` and scheduler `job_resumed` record rebuildable
   `RUNNING` or `FINALIZING` jobs restored at startup. The first event retains
   its compatibility name for both nonterminal durable states.

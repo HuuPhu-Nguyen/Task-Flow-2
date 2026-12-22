@@ -104,6 +104,24 @@ class CoordinatorReadinessProbeTest {
         }
     }
 
+    @Test
+    void missingDatabaseCannotBecomeReady() {
+        CoordinatorHealth health = new CoordinatorHealth();
+        health.activate(
+                () -> true,
+                new CoordinatorReadinessProbe(
+                        null,
+                        () -> true,
+                        CoordinatorReadinessProbeTest::overload,
+                        () -> true,
+                        SchedulerConfig.defaults()
+                )
+        );
+
+        assertReason(health, CoordinatorHealth.Reason.SQLITE_NOT_WRITABLE);
+        assertReason(health, CoordinatorHealth.Reason.OUTBOX_OBSERVATION_UNAVAILABLE);
+    }
+
     private static void assertReason(
             CoordinatorHealth health,
             CoordinatorHealth.Reason reason

@@ -29,6 +29,10 @@ After activation, a broker outage changes readiness while
 the listener is observable but liveness remains `503/STARTING` because the
 scheduler loop does not yet exist.
 
+SQLite initialization or recovery failure aborts coordinator startup before the
+scheduler and consumers become operational. The process closes this listener and
+exits, so the routes stop answering instead of reporting a degraded coordinator.
+
 ## Readiness for new jobs
 
 `GET /health/ready` returns `200` only in state `READY`. It returns `503` in

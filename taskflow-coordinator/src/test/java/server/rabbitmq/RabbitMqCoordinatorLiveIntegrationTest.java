@@ -1272,7 +1272,7 @@ class RabbitMqCoordinatorLiveIntegrationTest {
                 int activeTasksBeforeStale = peer.getActiveTasks();
                 long completedTasksBeforeStale = peer.getCompletedTasks();
                 assertCurrentLiveAssignment(beforeStale, peerId, current);
-                assertNull(db.loadRunningJobsForResume().getFirst().tasks().getFirst().resultPayload());
+                assertNull(loadedJobs(db).getFirst().tasks().getFirst().resultPayload());
 
                 peerTransport.publish(new OutboundTransportMessage(
                         TransportRoute.TASK_RESULT,
@@ -1292,7 +1292,7 @@ class RabbitMqCoordinatorLiveIntegrationTest {
                 assertEquals(beforeStale.leaseExpiresAt(), afterStale.leaseExpiresAt());
                 assertEquals(beforeStale.completedAt(), afterStale.completedAt());
                 assertEquals(beforeStale.durationMs(), afterStale.durationMs());
-                assertNull(db.loadRunningJobsForResume().getFirst().tasks().getFirst().resultPayload());
+                assertNull(loadedJobs(db).getFirst().tasks().getFirst().resultPayload());
                 assertEquals("RUNNING", db.getJobHistory().stream()
                         .filter(job -> jobId.equals(job.jobId()))
                         .findFirst()
@@ -1366,6 +1366,12 @@ class RabbitMqCoordinatorLiveIntegrationTest {
             }
             cleanup(config, topology, peerId);
         }
+    }
+
+    private static List<JobStateStore.ResumableJobState> loadedJobs(DatabaseManager db) {
+        JobStateStore.RecoveryLoadResult load = db.loadRunningJobsForResume();
+        assertTrue(load.loaded());
+        return load.jobs();
     }
 
     private static TaskAssignMessage outboxAssignment(String jobId) {

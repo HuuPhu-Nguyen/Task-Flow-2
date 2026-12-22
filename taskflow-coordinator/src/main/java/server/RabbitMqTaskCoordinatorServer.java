@@ -14,7 +14,6 @@ import server.db.DatabaseManager;
 import server.db.BrokerOutboxStore;
 import server.health.CoordinatorHealth;
 import server.health.CoordinatorReadinessProbe;
-import server.job.EmbarrassinglyParallelJob;
 import server.model.MessageEnvelope;
 import server.monitor.PeerLivenessMonitor;
 import server.metrics.CoordinatorOperationsEndpoint;
@@ -45,9 +44,11 @@ import transport.rabbitmq.RabbitMqTransportConnector;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 public class RabbitMqTaskCoordinatorServer {
     private static final Logger LOGGER = LoggerFactory.getLogger(RabbitMqTaskCoordinatorServer.class);
@@ -91,44 +92,23 @@ public class RabbitMqTaskCoordinatorServer {
         BlockingQueue<MessageEnvelope> inboundMailbox = SchedulerMailbox.create(schedulerConfig);
         SchedulerMailbox.BrokerIngress brokerIngress = SchedulerMailbox.brokerIngress(inboundMailbox);
 
-        DatabaseManager db = null;
-        List<EmbarrassinglyParallelJob<?, ?>> resumedJobs = List.of();
-        Map<String, String> resumedJobTokenHashes = Map.of();
-        Map<String, String> resumedJobIdentityKeys = Map.of();
         long recoveryStartedAt = clock.nowEpochMillis();
-        long recoveryDurationMillis = 0L;
-        boolean recoveryObserved = false;
+        RecoveredDatabase recovered;
         try {
-            db = new DatabaseManager();
-            LOGGER.info("event=database_initialized path={}", DatabaseManager.DB_PATH);
-            CoordinatorStartupRecovery.RecoveryResult recovery = CoordinatorStartupRecovery.recoverPersistedJobs(
-                    db,
-                    clock,
-                    assignmentIdGenerator
+            recovered = openRecoveredDatabase(
+                    DatabaseManager::new,
+                    database -> CoordinatorStartupRecovery.recoverPersistedJobs(
+                            database,
+                            clock,
+                            assignmentIdGenerator
+                    )
             );
-            if (!recovery.successful()) {
-                db.close();
-                db = null;
-                LOGGER.warn("event=database_disabled path={} reason=startup_reconciliation_failed",
-                        DatabaseManager.DB_PATH);
-            } else {
-                resumedJobs = recovery.resumedJobs();
-                resumedJobTokenHashes = recovery.requesterTokenHashes();
-                resumedJobIdentityKeys = recovery.requesterIdentityKeys();
-                recoveryDurationMillis = Math.max(
-                        0L,
-                        clock.nowEpochMillis() - recoveryStartedAt
-                );
-                recoveryObserved = true;
-            }
-        } catch (Exception e) {
-            if (db != null) {
-                db.close();
-                db = null;
-            }
-            LOGGER.warn("event=database_unavailable path={} error={}",
-                    DatabaseManager.DB_PATH, e.getMessage(), e);
+        } catch (RuntimeException failure) {
+            throw abortStartup(shutdownAction.get(), failure);
         }
+        DatabaseManager db = recovered.database();
+        CoordinatorStartupRecovery.RecoveryResult recovery = recovered.recovery();
+        long recoveryDurationMillis = Math.max(0L, clock.nowEpochMillis() - recoveryStartedAt);
 
         PeerRegistry registry = new InMemoryPeerRegistry(db);
         RabbitMqSchedulerOutput schedulerOutput = new RabbitMqSchedulerOutput(transport);
@@ -142,27 +122,24 @@ public class RabbitMqTaskCoordinatorServer {
                 assignmentIdGenerator,
                 coordinatorHealth::readyForNewJobs
         );
-        if (recoveryObserved) {
-            schedulerLogic.recordRecoveryDuration(recoveryDurationMillis);
-        }
-        schedulerLogic.restoreJobs(resumedJobs, resumedJobTokenHashes, resumedJobIdentityKeys);
-        DatabaseManager finalDb = db;
-        if (finalDb != null) {
-            refreshPendingOutboxPressure(schedulerLogic, finalDb);
-        }
-        RabbitMqOutboxReplayer outboxReplayer = finalDb == null
-                ? null
-                : new RabbitMqOutboxReplayer(
-                        finalDb,
-                        schedulerOutput,
-                        schedulerConfig.schedulerOutboxBatchSize(),
-                        () -> refreshPendingOutboxPressure(schedulerLogic, finalDb)
-                );
-        OrphanOutputGc orphanOutputGc = createOrphanOutputGc(finalDb, clock);
+        schedulerLogic.recordRecoveryDuration(recoveryDurationMillis);
+        schedulerLogic.restoreJobs(
+                recovery.resumedJobs(),
+                recovery.requesterTokenHashes(),
+                recovery.requesterIdentityKeys()
+        );
+        refreshPendingOutboxPressure(schedulerLogic, db);
+        RabbitMqOutboxReplayer outboxReplayer = new RabbitMqOutboxReplayer(
+                db,
+                schedulerOutput,
+                schedulerConfig.schedulerOutboxBatchSize(),
+                () -> refreshPendingOutboxPressure(schedulerLogic, db)
+        );
+        OrphanOutputGc orphanOutputGc = createOrphanOutputGc(db, clock);
         operationsEndpoint.installMetricsCollector(new CoordinatorMetricsCollector(
                 schedulerLogic,
                 transport,
-                finalDb,
+                db,
                 orphanOutputGc,
                 clock
         ));
@@ -193,7 +170,6 @@ public class RabbitMqTaskCoordinatorServer {
                         delivery
                 ));
 
-        RabbitMqOutboxReplayer finalOutboxReplayer = outboxReplayer;
         RabbitMqCoordinatorShutdown shutdown = new RabbitMqCoordinatorShutdown(
                 brokerIngress::stopIntake,
                 transport,
@@ -201,10 +177,10 @@ public class RabbitMqTaskCoordinatorServer {
                 monitor::shutdown,
                 operationsEndpoint,
                 orphanOutputGc,
-                finalOutboxReplayer,
+                outboxReplayer,
                 schedulerLogic::requestShutdownAfterDrain,
                 schedulerThread,
-                finalDb
+                db
         );
         shutdownAction.set(shutdown);
         RabbitMqTransport releasedTransport = startupConnector.releaseTransportOwnership();
@@ -216,7 +192,7 @@ public class RabbitMqTaskCoordinatorServer {
         coordinatorHealth.activate(
                 schedulerThread::isAlive,
                 new CoordinatorReadinessProbe(
-                        finalDb,
+                        db,
                         transport,
                         schedulerLogic,
                         registry,
@@ -227,20 +203,64 @@ public class RabbitMqTaskCoordinatorServer {
         if (orphanOutputGc != null) {
             orphanOutputGc.start();
         }
-        if (outboxReplayer != null) {
-            outboxReplayer.start();
-        }
+        outboxReplayer.start();
         LOGGER.info("event=coordinator_started transport=rabbitmq");
         Thread.currentThread().join();
+    }
+
+    record RecoveredDatabase(DatabaseManager database,
+                             CoordinatorStartupRecovery.RecoveryResult recovery) {
+    }
+
+    /**
+     * Returns an open database only after every unfinished job was read and
+     * reconciled. A failure closes the opened database before it is reported.
+     */
+    static RecoveredDatabase openRecoveredDatabase(
+            Callable<DatabaseManager> databaseFactory,
+            Function<DatabaseManager, CoordinatorStartupRecovery.RecoveryResult> recovery
+    ) {
+        DatabaseManager database = null;
+        CoordinatorStartupRecovery.RecoveryResult result;
+        try {
+            database = Objects.requireNonNull(databaseFactory.call(), "database");
+            LOGGER.info("event=database_initialized path={}", DatabaseManager.DB_PATH);
+            result = Objects.requireNonNull(recovery.apply(database), "recovery");
+        } catch (Exception e) {
+            if (database != null) {
+                database.close();
+            }
+            LOGGER.error("event=database_unavailable path={} error={}",
+                    DatabaseManager.DB_PATH, e.getMessage(), e);
+            throw new IllegalStateException("The coordinator database could not be opened and recovered.", e);
+        }
+        if (!result.successful()) {
+            database.close();
+            LOGGER.error("event=database_disabled path={} reason=startup_reconciliation_failed",
+                    DatabaseManager.DB_PATH);
+            throw new IllegalStateException("Startup recovery could not reconcile every unfinished job.");
+        }
+        return new RecoveredDatabase(database, result);
+    }
+
+    /** Releases the resources startup owns so far and keeps the original cause. */
+    static IllegalStateException abortStartup(Runnable shutdownAction, Throwable cause) {
+        IllegalStateException failure = new IllegalStateException(
+                "Coordinator startup stopped before the scheduler was created.",
+                cause
+        );
+        try {
+            shutdownAction.run();
+        } catch (RuntimeException shutdownFailure) {
+            failure.addSuppressed(shutdownFailure);
+        }
+        return failure;
     }
 
     private static OrphanOutputGc createOrphanOutputGc(
             DatabaseManager database,
             TaskFlowClock clock
     ) {
-        if (database == null) {
-            return null;
-        }
         OrphanOutputGcConfig config;
         try {
             config = OrphanOutputGcConfig.fromRuntime();

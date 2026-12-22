@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -283,7 +284,7 @@ class CoordinatorStartupRecoveryTest {
 
         try (DatabaseManager migrated = new DatabaseManager(dbPath.toString())) {
             JobStateStore.ResumableTaskState beforeRecovery =
-                    migrated.loadRunningJobsForResume().getFirst().tasks().getFirst();
+                    loadedJobs(migrated).getFirst().tasks().getFirst();
             assertEquals("ASSIGNED", beforeRecovery.status());
             assertEquals(0, beforeRecovery.attemptNumber());
             assertNull(beforeRecovery.assignmentId());
@@ -396,7 +397,7 @@ class CoordinatorStartupRecoveryTest {
         AssignmentIdentity replacement;
         try (DatabaseManager reopened = new DatabaseManager(dbPath.toString())) {
             JobStateStore.ResumableTaskState persisted =
-                    reopened.loadRunningJobsForResume().getFirst().tasks().getFirst();
+                    loadedJobs(reopened).getFirst().tasks().getFirst();
             assertEquals("PENDING", persisted.status());
             assertEquals(7, persisted.attemptNumber());
             assertEquals(1, persisted.retryCount());
@@ -523,6 +524,32 @@ class CoordinatorStartupRecoveryTest {
         assertEquals(List.of("job-missing-token:987"), store.failedJobs());
     }
 
+    @Test
+    void storageFailureIsNotSuccessfulEmptyRecovery() {
+        ResumeStore store = new ResumeStore(
+                JobStateStore.RecoveryLoadResult.storageFailure(),
+                List.of()
+        );
+
+        CoordinatorStartupRecovery.RecoveryResult result =
+                CoordinatorStartupRecovery.recoverPersistedJobs(store, 123L);
+
+        assertFalse(result.successful());
+        assertEquals(List.of(), result.resumedJobs());
+        assertEquals(Map.of(), result.requesterTokenHashes());
+        assertEquals(Map.of(), result.requesterIdentityKeys());
+        assertEquals(0, result.failedJobs());
+        assertEquals(List.of(), store.resetTasks());
+        assertEquals(List.of(), store.releasedLeases());
+        assertEquals(List.of(), store.failedJobs());
+    }
+
+    private static List<JobStateStore.ResumableJobState> loadedJobs(JobStateStore store) {
+        JobStateStore.RecoveryLoadResult load = store.loadRunningJobsForResume();
+        assertTrue(load.loaded());
+        return load.jobs();
+    }
+
     private static class RecordingStore implements JobStateStore {
         private final int reconciliationResult;
         private long completedAt;
@@ -609,7 +636,7 @@ class CoordinatorStartupRecoveryTest {
     }
 
     private static class ResumeStore implements JobStateStore {
-        private final List<ResumableJobState> runningJobs;
+        private final RecoveryLoadResult recoveryLoad;
         private final List<TaskAttemptRecord> taskAttempts;
         private final List<String> resetTasks = new ArrayList<>();
         private final List<String> releasedLeases = new ArrayList<>();
@@ -621,7 +648,12 @@ class CoordinatorStartupRecoveryTest {
 
         private ResumeStore(List<ResumableJobState> runningJobs,
                             List<TaskAttemptRecord> taskAttempts) {
-            this.runningJobs = runningJobs;
+            this(RecoveryLoadResult.loaded(runningJobs), taskAttempts);
+        }
+
+        private ResumeStore(RecoveryLoadResult recoveryLoad,
+                            List<TaskAttemptRecord> taskAttempts) {
+            this.recoveryLoad = recoveryLoad;
             this.taskAttempts = taskAttempts;
         }
 
@@ -680,8 +712,8 @@ class CoordinatorStartupRecoveryTest {
         }
 
         @Override
-        public List<ResumableJobState> loadRunningJobsForResume() {
-            return runningJobs;
+        public RecoveryLoadResult loadRunningJobsForResume() {
+            return recoveryLoad;
         }
 
         @Override

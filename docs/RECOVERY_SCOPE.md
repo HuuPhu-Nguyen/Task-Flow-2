@@ -13,6 +13,10 @@ Current startup recovery can rebuild resumable `RUNNING` jobs and replayable
 results when result payload snapshots exist, preserve assigned tasks whose
 complete assignment identities have not expired, release expired or incomplete
 legacy assignments to `PENDING`, and mark otherwise non-resumable jobs failed.
+The recovery load is all-or-failure: if SQLite cannot return every nonterminal
+job with all its tasks, no partial projection is installed, no job is changed,
+and coordinator startup stops. The load is not paged and runs one task query per
+job, so its memory and time grow with the number of unfinished jobs.
 Hydration reconstructs task status,
 retry count, last assignment generation, current assignment UUID/participant,
 lease metadata, and committed result payload from SQLite rather than from any

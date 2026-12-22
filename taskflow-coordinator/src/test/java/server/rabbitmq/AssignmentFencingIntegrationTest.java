@@ -290,7 +290,9 @@ class AssignmentFencingIntegrationTest {
     }
 
     private static JobStateStore.ResumableTaskState runningTask(DatabaseManager db, String jobId) {
-        return db.loadRunningJobsForResume().stream()
+        JobStateStore.RecoveryLoadResult load = db.loadRunningJobsForResume();
+        assertTrue(load.loaded());
+        return load.jobs().stream()
                 .filter(job -> jobId.equals(job.jobId()))
                 .findFirst()
                 .orElseThrow()

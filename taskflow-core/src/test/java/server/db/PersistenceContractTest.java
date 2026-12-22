@@ -1072,7 +1072,9 @@ public abstract class PersistenceContractTest {
             JobStateStore state,
             String jobId
     ) {
-        return state.loadRunningJobsForResume().stream()
+        JobStateStore.RecoveryLoadResult load = state.loadRunningJobsForResume();
+        assertTrue(load.loaded());
+        return load.jobs().stream()
                 .filter(job -> jobId.equals(job.jobId()))
                 .findFirst()
                 .orElse(null);

@@ -2718,7 +2718,7 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
     }
 
     @Override
-    public synchronized List<ResumableJobState> loadRunningJobsForResume() {
+    public synchronized RecoveryLoadResult loadRunningJobsForResume() {
         List<ResumableJobState> jobs = new ArrayList<>();
         String sql = """
                 SELECT *
@@ -2739,10 +2739,11 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
                         loadTasksForResume(jobId)
                 ));
             }
+            return RecoveryLoadResult.loaded(jobs);
         } catch (SQLException e) {
             logSqlFailure("loadRunningJobsForResume", e);
+            return RecoveryLoadResult.storageFailure();
         }
-        return jobs;
     }
 
     private List<ResumableTaskState> loadTasksForResume(String jobId) throws SQLException {

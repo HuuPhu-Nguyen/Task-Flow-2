@@ -85,7 +85,13 @@ final class CoordinatorStartupRecovery {
                                                         long completedAt,
                                                         TaskFlowClock clock,
                                                         AssignmentIdGenerator assignmentIdGenerator) {
-        List<JobStateStore.ResumableJobState> persistedJobs = store.loadRunningJobsForResume();
+        JobStateStore.RecoveryLoadResult load = store.loadRunningJobsForResume();
+        if (!load.loaded()) {
+            // The complete set of unfinished jobs is unknown, so nothing may change.
+            LOGGER.error("event=running_job_recovery_load_failed reason=storage_failure");
+            return new RecoveryResult(false, List.of(), Map.of(), Map.of(), 0);
+        }
+        List<JobStateStore.ResumableJobState> persistedJobs = load.jobs();
         if (persistedJobs.isEmpty()) {
             return new RecoveryResult(true, List.of(), Map.of(), Map.of(), 0);
         }

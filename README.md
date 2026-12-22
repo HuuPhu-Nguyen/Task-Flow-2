@@ -201,8 +201,10 @@ In other words, a task may run more than once, but only one result counts.
 2. **Accepted work survives a coordinator restart.** A job is saved with all its
    tasks before it counts as accepted, and every assignment and final result is
    saved together with its outgoing message. At startup the coordinator rebuilds
-   unfinished work from SQLite. Evidence:
+   unfinished work from SQLite, and it refuses to start if it cannot read all of
+   it. Evidence:
    [persistence contract](taskflow-core/src/test/java/server/db/PersistenceContractTest.java),
+   [startup tests](taskflow-coordinator/src/test/java/server/RabbitMqTaskCoordinatorServerStartupTest.java),
    [crash tests](docs/CRASH_WINDOW_MATRIX.md), and
    [recovery times](docs/reports/recovery.md).
 3. **Normal operation has fixed limits.** Admission, the coordinator's mailbox,

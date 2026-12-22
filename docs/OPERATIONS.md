@@ -51,6 +51,11 @@ $env:TASKFLOW_PEER_ID = "requester-a"
 .\mvnw.cmd -pl taskflow-peer -Psubmitter-runtime exec:java "-Dexec.args=submit text csv path\to\notes.txt"
 ```
 
+The coordinator keeps its jobs in `taskflow.db` in the folder where it starts. If
+it cannot open or read that file, it logs `database_unavailable` or
+`database_disabled` and exits. Repair the file or put back a copy; deleting it
+also deletes every accepted job.
+
 The results are saved under `target\rabbitmq-results\<jobId>`. The desktop app
 can submit the same jobs:
 
