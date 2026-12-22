@@ -8,6 +8,7 @@ import com.rabbitmq.client.Delivery;
 import com.rabbitmq.client.Envelope;
 import com.rabbitmq.client.Return;
 import com.rabbitmq.client.ReturnCallback;
+import com.rabbitmq.client.ShutdownSignalException;
 import org.junit.jupiter.api.Test;
 import protocol.PongMessage;
 import transport.DeliveryDisposition;
@@ -214,6 +215,17 @@ class RabbitMqTransportDeliveryDispositionTest {
         assertSettlement(channel, 0, 0, 1);
     }
 
+    @Test
+    void closeCompletesWhenALateSettlementHasClosedTheChannel() throws Exception {
+        RecordingChannel channel = new RecordingChannel();
+        channel.closeFailure = new ShutdownSignalException(false, true, null, channel);
+        RabbitMqTransport transport = transport(channel);
+
+        transport.close();
+
+        assertTrue(channel.connectionClosed);
+    }
+
     private static RabbitMqTransport transport(RecordingChannel recording) throws Exception {
         return transport(recording, null);
     }
@@ -225,7 +237,10 @@ class RabbitMqTransportDeliveryDispositionTest {
                 Connection.class.getClassLoader(),
                 new Class<?>[]{Connection.class},
                 (proxy, method, args) -> switch (method.getName()) {
-                    case "close" -> null;
+                    case "close" -> {
+                        recording.connectionClosed = true;
+                        yield null;
+                    }
                     case "createChannel" -> dedicated == null ? null : dedicated.proxy();
                     case "isOpen" -> true;
                     default -> defaultValue(method.getReturnType());
@@ -273,6 +288,8 @@ class RabbitMqTransportDeliveryDispositionTest {
         private int prefetchCount;
         private String requestedConsumerTag;
         private String cancelledConsumerTag;
+        private ShutdownSignalException closeFailure;
+        private boolean connectionClosed;
         private final AtomicReference<RabbitMqAcknowledgement> acknowledgement = new AtomicReference<>();
 
         private Channel proxy() {
@@ -343,7 +360,13 @@ class RabbitMqTransportDeliveryDispositionTest {
                     }
                     yield true;
                 }
-                case "close", "confirmSelect" -> null;
+                case "close" -> {
+                    if (closeFailure != null) {
+                        throw closeFailure;
+                    }
+                    yield null;
+                }
+                case "confirmSelect" -> null;
                 case "isOpen" -> true;
                 default -> defaultValue(method.getReturnType());
             };

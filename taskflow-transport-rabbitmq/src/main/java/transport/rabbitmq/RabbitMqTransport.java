@@ -7,6 +7,7 @@ import com.rabbitmq.client.ConnectionFactory;
 import com.rabbitmq.client.Recoverable;
 import com.rabbitmq.client.RecoveryListener;
 import com.rabbitmq.client.Return;
+import com.rabbitmq.client.ShutdownSignalException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import protocol.MessageValidationException;
@@ -629,6 +630,11 @@ public class RabbitMqTransport implements BrokerTransport {
         connectionUsable.set(false);
         try {
             channel.close();
+        } catch (ShutdownSignalException channelClosed) {
+            // A delivery that settles during this call finds the channel closed. The client then
+            // closes it a second time and reports that here. The channel is closed either way, and
+            // RabbitMQ delivers the unsettled message again.
+            LOGGER.warn("event=rabbitmq_channel_closed_early reason={}", channelClosed.getMessage());
         } finally {
             consumerChannels.clear();
             connection.close();

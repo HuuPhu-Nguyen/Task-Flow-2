@@ -350,6 +350,9 @@ RabbitMQ publish, acknowledgement, and DLQ routing:
   `rabbitmq_coordinator_consumer_cancel_failed`, and
   `rabbitmq_coordinator_shutdown_close_failed` identify a lifecycle component
   that did not stop cleanly.
+- `rabbitmq_channel_closed_early` records that the shared channel was already
+  closed when the transport closed it, for example because a delivery settled at
+  that moment. RabbitMQ delivers an unsettled message again.
 - `rabbitmq_coordinator_shutdown_database_close_deferred` records the
   scheduler, peer-monitor, outbox-replayer, and transport stop outcomes when
   SQLite cannot be closed safely. `rabbitmq_coordinator_shutdown_completed`
