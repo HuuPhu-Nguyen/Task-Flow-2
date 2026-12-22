@@ -57,3 +57,6 @@ agents/
 .codex/
 AGENTS.md
 WORKING_RULES.md
+
+# Local backup of old files
+/old-files-backup/
