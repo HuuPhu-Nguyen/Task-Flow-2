@@ -240,8 +240,8 @@ invariants and their tests.
 - **Independent tasks only.** A task cannot wait for another task in its job.
 - **No user accounts.** Job tokens protect results, but there are no logins or
   permissions. See [Participant lifecycle](docs/PEER_LIFECYCLE.md).
-- **A basic desktop app.** After a restart it cannot fetch the result of an
-  earlier job.
+- **A basic desktop app.** It has no list of earlier jobs, and after a restart it
+  cannot fetch the result of one.
 
 ## Evidence and deeper documentation
 

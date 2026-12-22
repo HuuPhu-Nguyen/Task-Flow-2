@@ -15,7 +15,6 @@ therefore headless and service-level:
 - input staging and download-save behavior;
 - background task execution;
 - local requester-token and requester-identity persistence;
-- job-history formatting and refresh behavior;
 - RabbitMQ submission and publisher-confirm failure;
 - RabbitMQ assignment execution, task-result publication and acknowledgement;
 - live final-result routing and malformed-delivery rejection.

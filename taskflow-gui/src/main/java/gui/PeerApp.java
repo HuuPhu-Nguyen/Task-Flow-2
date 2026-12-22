@@ -37,7 +37,6 @@ public class PeerApp extends Application {
 
     private String sessionId;
     private TilePane gallery;
-    private GuiHistoryView historyView;
     private List<ClientJobPlugin> clientJobPlugins = List.of();
     private GuiResultSaveService resultSaveService = new GuiResultSaveService(Map.of());
     private GuiDownloadWindow downloadWindow =
@@ -140,11 +139,7 @@ public class PeerApp extends Application {
         convertTab.setClosable(false);
         convertTab.setContent(buildConversionPane());
 
-        Tab historyTab = new Tab("Job History");
-        historyTab.setClosable(false);
-        historyTab.setContent(buildHistoryPane());
-
-        tabPane.getTabs().addAll(convertTab, historyTab);
+        tabPane.getTabs().add(convertTab);
 
         window.setScene(new Scene(tabPane, 900, 650));
         window.show();
@@ -398,19 +393,6 @@ public class PeerApp extends Application {
         }
     }
 
-    private Node buildHistoryPane() {
-        try {
-            if (historyView == null) {
-                historyView = GuiHistoryView.openDefault();
-            }
-            return historyView.build();
-        } catch (Exception e) {
-            Label err = new Label("Job history unavailable: " + e.getMessage());
-            err.setPadding(new Insets(20));
-            return err;
-        }
-    }
-
     private void startCoordinatorConnection(String host, int port, Runnable onConnected, java.util.function.Consumer<String> onFailed) {
         connectionService.start(host, port, new GuiCoordinatorConnectionService.Listener() {
             @Override
@@ -474,9 +456,6 @@ public class PeerApp extends Application {
             if (!workerRuntime.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
                 LOGGER.warn("event=gui_engine_shutdown_timeout peer_id={}", peerNodeId);
             }
-        }
-        if (historyView != null) {
-            historyView.close();
         }
         super.stop();
     }
