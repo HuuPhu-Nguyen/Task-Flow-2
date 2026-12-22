@@ -8,7 +8,7 @@ efficiency was 14.203%, so this result is a measured coordinator-side scaling
 plateau, not a linear-scaling or production-capacity claim.
 
 The matrix runs the coordinator inside a test harness. The packaged program,
-with heartbeats and default settings, converts about 64 one-pixel images per
+with heartbeats and default settings, converts about 60 one-pixel images per
 second in the Compose demo. See
 [Check with the packaged program](#check-with-the-packaged-program).
 
@@ -265,7 +265,8 @@ The one-worker point took 6.0 seconds: each result reached the coordinator about
 The harness registers each worker once, sends no heartbeats afterwards, and uses
 RabbitMQ prefetch `1` on every route. In the packaged program an executor sends a
 heartbeat whenever its free capacity changes, the coordinator stores each one in
-SQLite, and the default prefetch is `3`. The Compose demo covers that path:
+SQLite, and the default prefetch is `3`. Since `080176b`, an executor's prefetch is
+at least its capacity. The Compose demo covers that path:
 
 ```bash
 git checkout d6f04731607c1de18673e5fa964980108b43f0bd
@@ -274,27 +275,36 @@ TASKFLOW_DEMO_FILE_COUNT=256 docker compose up --no-build --abort-on-container-e
 docker compose down --remove-orphans
 ```
 
+The last row of the table uses the same commands with
+`080176bd472a583375c3fa1a6227d998d84e860b`.
+
 One job converts 256 one-pixel PNG images, the most that the default limits
 accept, on three participants. Job time runs from the coordinator's
-`job_started` event to its `job_completed` event. Each row has three runs on the
-host above, on 2026-12-22, in containers with Java 21 (`eclipse-temurin:21-jre`).
+`job_started` event to its `job_completed` event. The first three rows have three
+runs each and the last row has five, on the host above, on 2026-12-22, in
+containers with Java 21 (`eclipse-temurin:21-jre`).
 
 | Coordinator commit | Change | First sends that failed | Results refused | Job times (s) |
 |---|---|---:|---:|---:|
 | `586fe44` | Runnable jars start again | 229-241 | 276-308 | 9.93, 59.75, 9.92 |
 | `1e2b429` | Heartbeats no longer interrupt a send | 0 | 76-81 | 9.82, 9.42, 9.40 |
 | `d6f0473` | Results wait in RabbitMQ until there is room | 0 | 0 | 3.95, 4.03, 4.05 |
+| `080176b` | Longer tasks, history cleanup, newer libraries | 0 | 0 | 4.22, 4.36, 4.21, 4.11, 4.04 |
 
-The last row is about 64 images/s. Every run returned 256 valid PNG files. A
+The third row is about 64 images/s and the last about 61. Two runs of `905b493`,
+the commit before the changes in the last row, took 4.26 and 4.02 s in the same
+session, so these runs show no slowdown. Every run returned 256 valid PNG files. A
 refused result waits 1, 5, and then 30 seconds, so the first two commits vary
 from run to run: four earlier runs of each, timed less exactly, took about 8 to
 41 seconds. [ADR 0015](../adr/0015-match-result-intake-to-reserve.md) records the
 change.
 
 For the first two rows only the coordinator program was replaced, because the
-participants are the same in all three commits. All times in the table use the
-host clock. On this host the clock in Docker's virtual machine ran at 90% of real
-time and sometimes jumped, which also made the retry delays about 11% longer.
+participants are the same in the first three commits. The image for the last row
+was built just before its commit, from the same program files. All times in the
+table use the host clock. On this host the clock in Docker's virtual machine ran
+at 90% of real time and sometimes jumped, which also made the retry delays about
+11% longer.
 
 The result is not comparable with the matrix: the task, the payload, and the
 number of participants differ, and the cost of each difference was not measured.

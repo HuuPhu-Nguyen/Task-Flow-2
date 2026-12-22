@@ -236,7 +236,7 @@ invariants and their tests.
   [how to change it](docs/OPERATIONS.md#change-the-settings).
 - **Tiny tasks reach the coordinator's limit.** In the
   [scaling test](docs/reports/scaling.md), throughput stops rising at about 165
-  tasks per second with four executors. The packaged demo converts about 64
+  tasks per second with four executors. The packaged demo converts about 60
   one-pixel pictures per second.
 - **Measured on one computer.** The reports use synthetic work. They do not
   predict production capacity or speed across several computers.
