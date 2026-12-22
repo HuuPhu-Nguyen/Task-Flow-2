@@ -1,0 +1,147 @@
+# Running and Operating TaskFlow
+
+The [quick start](../README.md#quick-start) runs everything in Docker. This page
+shows how to run the programs directly on your computer, check on them, and
+repair failed messages.
+
+The commands are for PowerShell and start in the repository root. You need Java
+21 or newer, Git, and a running Docker Engine for RabbitMQ. On Linux and macOS,
+write `bash ./mvnw` instead of `.\mvnw.cmd`.
+
+## One command on Windows
+
+```powershell
+.\scripts\demo-rabbitmq.ps1
+```
+
+The script builds the project, starts RabbitMQ, one coordinator, and three
+participants, converts 12 small pictures, and stops everything again. The
+pictures are in `target\demo-results` and the logs in `target\demo-logs`. Add
+`-KeepRabbitMq` to leave the broker running, or `-Help` to see every option.
+
+## Start each program yourself
+
+Install the modules first, and again after every code change. Each command below
+starts one module and takes the others from the local Maven repository, so
+without this step it stops with `Could not find artifact` or runs old code.
+
+```powershell
+.\mvnw.cmd -DskipTests install
+```
+
+Start the development broker and the coordinator:
+
+```powershell
+docker compose up -d rabbitmq
+.\mvnw.cmd -pl taskflow-coordinator exec:java
+```
+
+In a second window, start a participant that executes tasks:
+
+```powershell
+$env:TASKFLOW_PEER_ID = "executor-a"
+.\mvnw.cmd -pl taskflow-peer -Pexecutor-runtime exec:java
+```
+
+In a third window, submit an image job or a text job:
+
+```powershell
+$env:TASKFLOW_PEER_ID = "requester-a"
+.\mvnw.cmd -pl taskflow-peer -Psubmitter-runtime exec:java "-Dexec.args=submit image png path\to\input.jpg"
+.\mvnw.cmd -pl taskflow-peer -Psubmitter-runtime exec:java "-Dexec.args=submit text csv path\to\notes.txt"
+```
+
+The results are saved under `target\rabbitmq-results\<jobId>`. The desktop app
+can submit the same jobs:
+
+```powershell
+.\mvnw.cmd -pl taskflow-gui javafx:run
+```
+
+Without a role profile, a participant uses `combined-runtime` and can both submit
+jobs and execute tasks. To run packaged programs without Maven, see
+[Release packaging](RELEASE_PACKAGING.md).
+
+Picture and video files of 8 MiB or more need object storage. That
+[limit](PAYLOAD_STORAGE.md#inline-limit-and-reference-format) can be changed, and
+the commands to start the storage are in
+[Payload storage](PAYLOAD_STORAGE.md#local-minio-environment).
+
+## Change the settings
+
+[`config/taskflow.example.yml`](../config/taskflow.example.yml) lists the
+coordinator's settings with their defaults. Copy it to `config/taskflow.yml` and
+edit the copy. Environment variables override the file.
+
+A task must finish within `taskTimeoutMs`, which is 60 seconds by default. After
+that the coordinator assigns it again, and the job fails after `maxTaskRetries`
+attempts, 20 by default. Raise `taskTimeoutMs` and `taskLeaseMs` together before
+running longer tasks, such as large videos.
+
+## Check on it
+
+While the coordinator runs, it answers on these local addresses:
+
+```text
+http://127.0.0.1:9464/health/live
+http://127.0.0.1:9464/health/ready
+http://127.0.0.1:9464/metrics
+```
+
+The status commands show saved jobs and waiting messages. Run them in the
+coordinator's folder, because they read its `taskflow.db`. The install step above
+also builds this jar.
+
+```powershell
+java -jar taskflow-coordinator\target\taskflow-coordinator-1.0-SNAPSHOT-coordinator-runtime.jar status summary
+java -jar taskflow-coordinator\target\taskflow-coordinator-1.0-SNAPSHOT-coordinator-runtime.jar status jobs 20
+java -jar taskflow-coordinator\target\taskflow-coordinator-1.0-SNAPSHOT-coordinator-runtime.jar status outbox 20
+java -jar taskflow-coordinator\target\taskflow-coordinator-1.0-SNAPSHOT-coordinator-runtime.jar status queues
+```
+
+RabbitMQ's own page is at `http://localhost:15672`. The development broker uses
+`guest` as user name and password.
+
+The meaning of each answer is in [Coordinator health](HEALTH.md), the event
+fields are in [Observability](OBSERVABILITY.md), and the metrics are in
+[Observability scope](OBSERVABILITY_SCOPE.md).
+
+## Repair failed messages
+
+An invalid message goes to the dead-letter queue. A message that still fails
+after its last retry goes to the quarantine queue. Look at the messages first:
+
+```powershell
+.\mvnw.cmd -pl taskflow-peer exec:java "-Dexec.args=dlq inspect 5"
+.\mvnw.cmd -pl taskflow-peer exec:java "-Dexec.args=dlq inspect-quarantine 5"
+```
+
+After fixing the cause, send one message back to its original queue:
+
+```powershell
+.\mvnw.cmd -pl taskflow-peer exec:java "-Dexec.args=dlq redrive 1"
+.\mvnw.cmd -pl taskflow-peer exec:java "-Dexec.args=dlq redrive-quarantine 1"
+```
+
+[RabbitMQ scope](RABBITMQ_SCOPE.md) explains the retry delays and what each
+command keeps or changes.
+
+## Run the tests and measurements
+
+The full test run needs Docker, because some tests start real RabbitMQ and object
+storage containers:
+
+```powershell
+.\mvnw.cmd test
+```
+
+[CI evidence tiers](CI_EVIDENCE_TIERS.md) lists the smaller groups that run on
+GitHub. These scripts repeat the four measured reports, and each report explains
+its own requirements:
+
+```powershell
+.\scripts\verify-correctness-chaos.ps1
+.\scripts\verify-scaling.ps1
+.\scripts\verify-recovery.ps1
+.\scripts\verify-overload.ps1
+```
