@@ -183,8 +183,8 @@ public class RabbitMqTaskCoordinatorServer {
                 schedulerLogic.getOverloadSnapshot().jobSubmitPrefetch(),
                 delivery -> enqueueForScheduler(brokerIngress, schedulerLogic, delivery)
         );
-        String taskResultConsumerTag = transport.subscribe(TransportRoute.TASK_RESULT,
-                delivery -> enqueueForScheduler(brokerIngress, schedulerLogic, delivery));
+        String taskResultConsumerTag =
+                subscribeTaskResults(transport, brokerIngress, schedulerLogic);
         String heartbeatConsumerTag = transport.subscribe(TransportRoute.HEARTBEAT,
                 delivery -> handleHeartbeat(
                         registry,
@@ -276,6 +276,20 @@ public class RabbitMqTaskCoordinatorServer {
                 config.batchSize()
         );
         return new OrphanOutputGc(objectStore, database, config, clock);
+    }
+
+    /**
+     * Takes only as many results as the mailbox has room for. The others wait in
+     * RabbitMQ, which is faster than being refused and sent through a retry delay.
+     */
+    static String subscribeTaskResults(RabbitMqTransport transport,
+                                       SchedulerMailbox.BrokerIngress brokerIngress,
+                                       TaskScheduler scheduler) throws Exception {
+        return transport.subscribe(
+                TransportRoute.TASK_RESULT,
+                brokerIngress.depthSnapshot().taskResultCapacity(),
+                delivery -> enqueueForScheduler(brokerIngress, scheduler, delivery)
+        );
     }
 
     private static void enqueueForScheduler(SchedulerMailbox.BrokerIngress brokerIngress,

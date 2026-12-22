@@ -384,9 +384,9 @@ nodes may enable the requester role, executor role, or both.
   their bounded mailbox lane is full instead of being accepted into process
   memory.
 - RabbitMQ transport channels normally apply `TASKFLOW_RABBITMQ_PREFETCH` with
-  `basicQos`. Coordinator `JOB_SUBMIT` uses a dedicated channel with fixed
-  route-local prefetch `1`; result and heartbeat intake retain the configured
-  value.
+  `basicQos`. Coordinator `JOB_SUBMIT` and `TASK_RESULT` each use a dedicated
+  channel with fixed route-local prefetch `1`; heartbeat intake retains the
+  configured value.
 - Broker deliveries use manual acknowledgement.
 - Deferred acknowledgements keep deliveries unacknowledged until the scheduler or participant explicitly settles them.
 - Live broker coverage verifies `prefetch=1` prevents a second shared-route delivery while the first delivery remains unacknowledged.

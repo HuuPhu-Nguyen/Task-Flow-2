@@ -111,16 +111,18 @@ The current RabbitMQ path includes:
   produces RabbitMQ redelivery. If SQLite committed the result before that
   connection loss, the next delivery is typed as a duplicate, acknowledged,
   and cannot increment authoritative success or close the attempt twice.
-- `JOB_SUBMIT` alone uses a dedicated consumer channel with route-local
-  `basicQos(1)` and an explicit stable consumer tag. Task-result and heartbeat
-  consumers retain the configured prefetch on the primary channel, so one
-  held submission cannot consume task-result credit. Automatic connection and
-  topology recovery restore the dedicated channel, QoS, and consumer without
+- `JOB_SUBMIT` and `TASK_RESULT` each use a dedicated consumer channel with
+  route-local `basicQos(1)` and an explicit stable consumer tag, so one held
+  submission cannot consume task-result credit. The heartbeat consumer retains
+  the configured prefetch on the primary channel. Automatic connection and
+  topology recovery restore the dedicated channels, QoS, and consumers without
   a cancel/resubscribe state machine.
 - The scheduler mailbox reserves one fixed slot beyond the configured
   submission/control capacity for `TASK_RESULT`. A queued result is selected
   before ordinary FIFO work but consumes the same bounded message-stage
-  budget. A second result receives the existing finite delayed-retry contract;
+  budget. The result prefetch matches this slot, so further results wait in
+  RabbitMQ. One that still finds the slot occupied, such as a redelivery after
+  a lost connection, receives the existing finite delayed-retry contract;
   neither result nor submission is silently replaced.
 - Coordinator shutdown stops the synchronized ingress gate, cancels all three
   consumers, stops the peer monitor and outbox replayer, requests a bounded
@@ -139,7 +141,7 @@ The current RabbitMQ path includes:
   Cache eviction or participant restart permits re-execution, with SQLite
   generation fencing remaining authoritative.
 - RabbitMQ prefetch configuration, plus the fixed coordinator-only
-  `JOB_SUBMIT` prefetch-`1` safety policy above.
+  `JOB_SUBMIT` and `TASK_RESULT` prefetch-`1` policies above.
 - Dead-letter exchange, dead-letter queue, final quarantine queue, and explicit
   per-delay retry exchange/queue topology declaration. Retry queue TTL expiry
   routes the message back through its original routing key without a
@@ -187,6 +189,8 @@ The current RabbitMQ path includes:
   not block task-result delivery, a capacity-`1` submission flood cannot
   exclude an accepted fenced result, active-limit overflow returns typed
   rejection, and cleanup permits a fresh job without coordinator restart.
+  Separate live coverage proves the coordinator's own result subscription
+  leaves results in RabbitMQ until its mailbox has room.
 - The reusable managed contract proves, in one isolated Testcontainers run,
   confirmed accepted publication; mandatory unroutable detection; explicit
   manual acknowledgement ownership; redelivery after consumer connection

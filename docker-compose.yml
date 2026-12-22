@@ -165,7 +165,7 @@ services:
         condition: service_started
     environment:
       TASKFLOW_PEER_ID: compose-submit
-      TASKFLOW_DEMO_FILE_COUNT: 12
+      TASKFLOW_DEMO_FILE_COUNT: ${TASKFLOW_DEMO_FILE_COUNT:-12}
       TASKFLOW_MINIO_ENDPOINT: http://minio:9000
       TASKFLOW_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-}
       TASKFLOW_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-}

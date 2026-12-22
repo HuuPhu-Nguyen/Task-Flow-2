@@ -24,8 +24,8 @@ deferred.
   lane has exactly `inboundQueueCapacity` /
   `TASKFLOW_SCHEDULER_INBOUND_QUEUE_CAPACITY` slots. A fixed task-result lane
   adds one slot, so total envelope capacity is exactly the configured capacity
-  plus one. A second result that finds the reserve occupied receives the
-  existing `RETRY_TRANSIENT`; no queued envelope is evicted.
+  plus one. A result that finds the reserve occupied receives the existing
+  `RETRY_TRANSIENT`; no queued envelope is evicted.
 - Scheduler CPU work is also bounded per cycle: message, combined deadline,
   dispatch, and terminal/outbox stages have separate positive limits, all
   defaulting to `100`. The exact order ensures mailbox pressure cannot exclude
@@ -41,10 +41,12 @@ deferred.
   unacknowledged through scheduler admission and processing. If the mailbox is
   full, the delivery receives `RETRY_TRANSIENT` and already accepted work is
   unchanged.
-- The coordinator consumes `JOB_SUBMIT` with route-local prefetch `1` on one
-  dedicated channel. `TASK_RESULT`, `HEARTBEAT`, and participant transports
-  retain `TASKFLOW_RABBITMQ_PREFETCH`. The dedicated channel and explicit
-  consumer tag participate in automatic topology recovery.
+- The coordinator consumes `JOB_SUBMIT` and `TASK_RESULT` with route-local
+  prefetch `1`, each on its own dedicated channel. For results that equals the
+  reserve, so results that do not fit wait in RabbitMQ instead of being refused.
+  `HEARTBEAT` and participant transports retain `TASKFLOW_RABBITMQ_PREFETCH`.
+  The dedicated channels and explicit consumer tags participate in automatic
+  topology recovery.
 - The scheduler dequeues one queued task result before ordinary FIFO work.
   Every result still consumes one existing message-stage unit, and the bounded
   deadline stage still runs after each message batch.
@@ -90,8 +92,11 @@ management.
 - `SchedulerMailboxTest` covers bounded mailbox creation, accepted broker
   delivery deferral, full-mailbox transient disposition, and repeated overflow
   without replacing already accepted work.
-- `SchedulerLoopTest` covers exact cycle order/budgets and both mailbox/deadline
-  starvation boundaries with deterministic queues.
+- `SchedulerLoopTest` covers exact cycle order/budgets, both mailbox/deadline
+  starvation boundaries, and wake-ups that leave a running cycle uninterrupted,
+  with deterministic queues.
+- `RabbitMqCoordinatorResultIntakeLiveIntegrationTest` proves the coordinator's
+  own result subscription leaves results in RabbitMQ until its mailbox has room.
 - `AssignmentServiceBatchTest` proves the 10,000-plus-ten round-one bound,
   quota persistence across dispatch batches, local retry priority, bounded
   no-capacity probes, capacity-signal restoration, and fake-clock recheck.

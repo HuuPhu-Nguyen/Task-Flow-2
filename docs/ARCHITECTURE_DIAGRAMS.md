@@ -306,7 +306,7 @@ flowchart TD
     Control["Admitted control envelopes"]
     Heartbeat["RabbitMQ HEARTBEAT delivery"]
     CapacitySignal["Registry capacity snapshot<br/>and scheduler wake signal"]
-    Result["Validated TASK_RESULT deliveries"]
+    Result["RabbitMQ TASK_RESULT<br/>dedicated prefetch 1"]
     Ordinary["Bounded ordinary FIFO lane<br/>capacity = inboundQueueCapacity"]
     Reserve["Fixed task-result reserve<br/>capacity = 1"]
     Dequeue["Result-first bounded dequeue"]

@@ -70,6 +70,8 @@ the large binary data plane.
   route-local prefetch `1`; task-result and heartbeat intake retain configured
   credit. This is transport-owned flow control, while admission and durable
   transition authority remain in core/SQLite.
+  [ADR 0015](0015-match-result-intake-to-reserve.md) later moved task-result
+  intake to its own channel with prefetch `1`.
 
 ## Conditions That Would Invalidate This Decision
 

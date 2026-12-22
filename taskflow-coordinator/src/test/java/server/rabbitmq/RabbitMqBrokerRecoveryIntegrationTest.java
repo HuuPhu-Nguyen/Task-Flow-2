@@ -177,10 +177,12 @@ class RabbitMqBrokerRecoveryIntegrationTest {
             SchedulerMailbox.BrokerIngress ingress = brokerIngress;
             coordinatorTransport.subscribe(
                     TransportRoute.JOB_SUBMIT,
+                    1,
                     delivery -> ingress.offer(delivery)
             );
             coordinatorTransport.subscribe(
                     TransportRoute.TASK_RESULT,
+                    1,
                     delivery -> ingress.offer(delivery)
             );
 

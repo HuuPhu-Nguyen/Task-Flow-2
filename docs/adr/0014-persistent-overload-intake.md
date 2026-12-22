@@ -1,6 +1,6 @@
 # 0014: Reserve Result Progress And Reduce Submission Intake
 
-Status: Accepted
+Status: Accepted; the result prefetch is changed by [ADR 0015](0015-match-result-intake-to-reserve.md)
 
 Date: 2026-07-27
 

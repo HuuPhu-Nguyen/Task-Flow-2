@@ -103,7 +103,7 @@ active tasks, submitted/plugin-produced tasks, inline bytes, per-reference
 bytes, and pending SQLite outbox rows have explicit pre-acceptance limits.
 Recovered accepted work is retained rather than evicted. The scheduler's
 configured ordinary lane has one additional fixed task-result reserve, and
-RabbitMQ submission intake is independently bounded at prefetch `1`.
+RabbitMQ submission intake and result intake are each bounded at prefetch `1`.
 
 Heap plateau evidence:
 [`AdmissionOverloadExperiment#coordinatorHeapPlateausAtConfiguredBounds`](../taskflow-core/src/test/java/server/scheduler/AdmissionOverloadExperiment.java)

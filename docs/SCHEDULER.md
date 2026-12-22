@@ -171,14 +171,17 @@ The production mailbox has two internal lanes behind the existing
 `BlockingQueue<MessageEnvelope>` surface. Ordinary submissions and control
 events use the configured capacity. A validated `TaskResultMessage` uses one
 fixed reserve slot. Polling selects a queued result before ordinary FIFO work,
-but the result still consumes one `schedulerMessageBatchSize` unit. A second
-result offered while the reserve is occupied receives the existing bounded
-transient broker handoff; no envelope is evicted or replaced. Deadlines still
-run after every bounded message stage.
+but the result still consumes one `schedulerMessageBatchSize` unit. A result
+offered while the reserve is occupied receives the existing bounded transient
+broker handoff; no envelope is evicted or replaced. Deadlines still run after
+every bounded message stage.
 
-RabbitMQ `JOB_SUBMIT` intake uses route-local prefetch `1` on one dedicated
-channel. Result and heartbeat intake keep the configured prefetch on the
-primary channel. Intake remains continuously subscribed: exact replay can
+RabbitMQ `JOB_SUBMIT` and `TASK_RESULT` intake each use a dedicated channel with
+route-local prefetch `1`. For results that equals the reserve, so results that
+do not fit wait in RabbitMQ instead of being refused. See
+[ADR 0015](adr/0015-match-result-intake-to-reserve.md). Heartbeat intake keeps
+the configured prefetch on the primary channel. Intake remains continuously
+subscribed: exact replay can
 still be classified before capacity admission, a genuinely new request at a
 dynamic limit receives its typed pre-J0/T0 rejection, and the next eligible
 request can commit immediately after terminal/outbox/lane cleanup without a

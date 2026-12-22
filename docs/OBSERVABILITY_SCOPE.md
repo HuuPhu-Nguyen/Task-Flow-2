@@ -137,8 +137,9 @@ Queue pressure and scheduler health:
   Events include primary reason, configured maximum, observed value, the full
   bounded reason summary, fixed job-submit prefetch, and outbox-observation
   health; they contain no job IDs.
-- `rabbitmq_route_prefetch_applied` records the dedicated `JOB_SUBMIT`
-  consumer's route, prefetch `1`, and explicit stable consumer tag.
+- `rabbitmq_route_prefetch_applied` records the route, prefetch `1`, and
+  explicit stable consumer tag of the dedicated `JOB_SUBMIT` and `TASK_RESULT`
+  consumers.
 - `scheduler_overload_outbox_count_failed` and
   `rabbitmq_outbox_pressure_refresh_failed` distinguish failed overload
   observations from an observed zero. A failure cannot clear the last known
