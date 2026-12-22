@@ -5,7 +5,6 @@ import server.model.MessageEnvelope;
 import java.util.Objects;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Mailbox/deadline/dispatch/outbound orchestration only. All transition and
@@ -19,10 +18,12 @@ public final class SchedulerLoop implements Runnable {
     private final int deadlineBatchSize;
     private final int dispatchBatchSize;
     private final int outboxBatchSize;
-    private final AtomicBoolean externalWakeRequested = new AtomicBoolean();
+    private final Object idleWaitLock = new Object();
 
     private volatile boolean shutdownAfterDrain;
-    private volatile Thread runner;
+    // Guarded by idleWaitLock. The thread is set only while it waits for a message.
+    private Thread idleWaiter;
+    private boolean wakeRequested;
 
     public SchedulerLoop(BlockingQueue<MessageEnvelope> inboundMailbox, Work work) {
         this(inboundMailbox, work, SchedulerConfig.defaults());
@@ -42,64 +43,47 @@ public final class SchedulerLoop implements Runnable {
 
     @Override
     public void run() {
-        runner = Thread.currentThread();
         long pollTimeoutMillis = 0L;
-        try {
-            while (true) {
-                if (shutdownAfterDrain && inboundMailbox.isEmpty()) {
-                    return;
-                }
-                if (externalWakeRequested.getAndSet(false)) {
-                    Thread.interrupted();
-                    pollTimeoutMillis = 0L;
-                }
-
-                CycleResult result;
-                try {
-                    result = runCycle(shutdownAfterDrain ? 0L : pollTimeoutMillis);
-                } catch (InterruptedException e) {
-                    if (shutdownAfterDrain) {
-                        continue;
-                    }
-                    if (externalWakeRequested.getAndSet(false)) {
-                        pollTimeoutMillis = 0L;
-                        continue;
-                    }
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-
-                if (Thread.interrupted()) {
-                    if (!shutdownAfterDrain) {
-                        if (externalWakeRequested.getAndSet(false)) {
-                            pollTimeoutMillis = 0L;
-                            continue;
-                        }
-                        Thread.currentThread().interrupt();
-                        return;
-                    }
-                }
-                pollTimeoutMillis = nextPollTimeoutMillis(result);
+        while (true) {
+            if (shutdownAfterDrain && inboundMailbox.isEmpty()) {
+                return;
             }
-        } finally {
-            runner = null;
+
+            CycleResult result;
+            try {
+                result = runCycle(shutdownAfterDrain ? 0L : pollTimeoutMillis);
+            } catch (InterruptedException e) {
+                if (shutdownAfterDrain) {
+                    continue;
+                }
+                Thread.currentThread().interrupt();
+                return;
+            }
+
+            if (Thread.interrupted() && !shutdownAfterDrain) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            pollTimeoutMillis = nextPollTimeoutMillis(result);
         }
     }
 
+    /**
+     * Ends the current or next idle wait. A running cycle is never interrupted:
+     * that would abandon a publish that is waiting for its broker confirm.
+     */
     void requestExternalWakeup() {
-        externalWakeRequested.set(true);
-        Thread runningThread = runner;
-        if (runningThread != null) {
-            runningThread.interrupt();
+        synchronized (idleWaitLock) {
+            wakeRequested = true;
+            if (idleWaiter != null) {
+                idleWaiter.interrupt();
+            }
         }
     }
 
     void requestShutdownAfterDrain() {
         shutdownAfterDrain = true;
-        Thread runningThread = runner;
-        if (runningThread != null) {
-            runningThread.interrupt();
-        }
+        requestExternalWakeup();
     }
 
     CycleResult runCycle(long pollTimeoutMillis) throws InterruptedException {
@@ -135,7 +119,7 @@ public final class SchedulerLoop implements Runnable {
     }
 
     private int processMessages(long pollTimeoutMillis) throws InterruptedException {
-        MessageEnvelope envelope = inboundMailbox.poll(pollTimeoutMillis, TimeUnit.MILLISECONDS);
+        MessageEnvelope envelope = awaitMessage(pollTimeoutMillis);
         if (envelope == null) {
             return 0;
         }
@@ -147,6 +131,47 @@ public final class SchedulerLoop implements Runnable {
             envelope = processed < messageBatchSize ? inboundMailbox.poll() : null;
         } while (envelope != null);
         return processed;
+    }
+
+    private MessageEnvelope awaitMessage(long timeoutMillis) throws InterruptedException {
+        if (timeoutMillis == 0L || !beginIdleWait()) {
+            return inboundMailbox.poll(0L, TimeUnit.MILLISECONDS);
+        }
+        try {
+            MessageEnvelope envelope = inboundMailbox.poll(timeoutMillis, TimeUnit.MILLISECONDS);
+            endIdleWait();
+            return envelope;
+        } catch (InterruptedException e) {
+            if (endIdleWait()) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    /** Returns false when a wake-up is already pending, so there is nothing to wait for. */
+    private boolean beginIdleWait() {
+        synchronized (idleWaitLock) {
+            if (wakeRequested) {
+                wakeRequested = false;
+                return false;
+            }
+            idleWaiter = Thread.currentThread();
+            return true;
+        }
+    }
+
+    /** Returns true when a wake-up ended the wait, and clears the interrupt it used. */
+    private boolean endIdleWait() {
+        synchronized (idleWaitLock) {
+            idleWaiter = null;
+            if (!wakeRequested) {
+                return false;
+            }
+            wakeRequested = false;
+            Thread.interrupted();
+            return true;
+        }
     }
 
     public record StageResult(int processed, boolean immediateWorkRemaining) {

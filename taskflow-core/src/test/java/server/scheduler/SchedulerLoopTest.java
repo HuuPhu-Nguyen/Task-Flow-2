@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -166,6 +167,91 @@ class SchedulerLoopTest {
         assertFalse(thread.isAlive());
     }
 
+    @Test
+    void wakeupDuringACycleDoesNotInterruptItsWork() throws Exception {
+        BlockingDispatchWork work = new BlockingDispatchWork();
+        SchedulerLoop loop = new SchedulerLoop(new LinkedBlockingQueue<>(), work);
+        Thread thread = new Thread(loop, "scheduler-loop-wakeup-during-dispatch-test");
+        thread.start();
+        assertTrue(work.dispatchStarted.await(2, TimeUnit.SECONDS));
+
+        loop.requestExternalWakeup();
+        work.finishDispatch.countDown();
+
+        assertTrue(work.secondDispatch.await(2, TimeUnit.SECONDS),
+                "A wake-up during a cycle must start another cycle.");
+        assertFalse(work.interrupted, "The wake-up interrupted work in progress.");
+        loop.requestShutdownAfterDrain();
+        thread.join(2_000L);
+        assertFalse(thread.isAlive());
+    }
+
+    @Test
+    void shutdownRequestDuringACycleDoesNotInterruptItsWork() throws Exception {
+        BlockingDispatchWork work = new BlockingDispatchWork();
+        SchedulerLoop loop = new SchedulerLoop(new LinkedBlockingQueue<>(), work);
+        Thread thread = new Thread(loop, "scheduler-loop-shutdown-during-dispatch-test");
+        thread.start();
+        assertTrue(work.dispatchStarted.await(2, TimeUnit.SECONDS));
+
+        loop.requestShutdownAfterDrain();
+        work.finishDispatch.countDown();
+        thread.join(2_000L);
+
+        assertFalse(thread.isAlive());
+        assertFalse(work.interrupted, "The shutdown request interrupted work in progress.");
+    }
+
+    @Test
+    void wakeupThatArrivesWithAMessageDoesNotInterruptItsProcessing() throws Exception {
+        AtomicReference<SchedulerLoop> loop = new AtomicReference<>();
+        LinkedBlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>() {
+            @Override
+            public MessageEnvelope poll(long timeout, TimeUnit unit) throws InterruptedException {
+                MessageEnvelope envelope = super.poll(timeout, unit);
+                if (envelope != null) {
+                    loop.get().requestExternalWakeup();
+                }
+                return envelope;
+            }
+        };
+        AtomicReference<Boolean> interrupted = new AtomicReference<>();
+        RecordingWork work = new RecordingWork(1) {
+            @Override
+            public void processEnvelope(MessageEnvelope envelope) {
+                interrupted.set(Thread.currentThread().isInterrupted());
+                super.processEnvelope(envelope);
+            }
+        };
+        loop.set(new SchedulerLoop(mailbox, work));
+        Thread thread = new Thread(loop.get(), "scheduler-loop-wakeup-with-message-test");
+        thread.start();
+        assertTrue(work.firstMetricsUpdate.await(2, TimeUnit.SECONDS));
+
+        mailbox.add(pong("peer-1"));
+
+        assertTrue(work.processed.await(2, TimeUnit.SECONDS));
+        assertEquals(false, interrupted.get());
+        loop.get().requestShutdownAfterDrain();
+        thread.join(2_000L);
+        assertFalse(thread.isAlive());
+    }
+
+    @Test
+    void interruptWhileIdleStillStopsTheLoop() throws Exception {
+        RecordingWork work = new RecordingWork();
+        work.nextScheduledWorkMillis = Long.MAX_VALUE;
+        SchedulerLoop loop = new SchedulerLoop(new LinkedBlockingQueue<>(), work);
+        Thread thread = new Thread(loop, "scheduler-loop-interrupt-test");
+        thread.start();
+        assertTrue(work.firstMetricsUpdate.await(2, TimeUnit.SECONDS));
+
+        thread.interrupt();
+        thread.join(2_000L);
+
+        assertFalse(thread.isAlive());
+    }
+
     private static MessageEnvelope pong(String peerId) {
         return new MessageEnvelope(
                 new PongMessage(peerId, "2026-07-22T00:00:00Z", List.of("TEST_TASK")),
@@ -216,7 +302,31 @@ class SchedulerLoopTest {
         );
     }
 
-    private static final class RecordingWork implements SchedulerLoop.Work {
+    /** Holds its first dispatch open, as a publish does while it waits for a confirm. */
+    private static final class BlockingDispatchWork extends RecordingWork {
+        private final CountDownLatch dispatchStarted = new CountDownLatch(1);
+        private final CountDownLatch finishDispatch = new CountDownLatch(1);
+        private final CountDownLatch secondDispatch = new CountDownLatch(2);
+        private volatile boolean interrupted;
+
+        private BlockingDispatchWork() {
+            super.nextScheduledWorkMillis = Long.MAX_VALUE;
+        }
+
+        @Override
+        public SchedulerLoop.StageResult dispatchPendingTasks(int limit) {
+            secondDispatch.countDown();
+            dispatchStarted.countDown();
+            try {
+                finishDispatch.await();
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+            return SchedulerLoop.StageResult.idle();
+        }
+    }
+
+    private static class RecordingWork implements SchedulerLoop.Work {
         private final List<String> calls = new ArrayList<>();
         private final List<MessageEnvelope> envelopes = new ArrayList<>();
         private final CountDownLatch processed;

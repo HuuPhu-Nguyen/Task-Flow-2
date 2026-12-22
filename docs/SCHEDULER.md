@@ -110,8 +110,11 @@ block after that signal must await a newer signal or deadline. Executor
 heartbeats that add or change capabilities wake the scheduler even though
 heartbeat registration occurs outside the scheduler mailbox. This avoids both
 continuous incompatible-job polling and delayed observation of newly
-compatible capacity. Shutdown interrupts its own idle wait, then drains only
-envelopes already admitted through the bounded ingress gate.
+compatible capacity. A wake-up interrupts only the idle wait. One that arrives
+during a cycle makes the next cycle start without waiting, but never interrupts
+running work such as a publish that awaits its broker confirm. Shutdown
+interrupts the idle wait the same way, then drains only envelopes already
+admitted through the bounded ingress gate.
 
 Insertion-ordered sets provide FIFO/deque ordering plus keyed constant-time removal,
 so deleting a task or job does not search a queue. Deadline sets are paired with
@@ -388,6 +391,9 @@ Additional boundary evidence:
 - [`SchedulerLoopTest#externalSchedulingSignalWakesIdleLoopWithoutStoppingIt`](../taskflow-core/src/test/java/server/scheduler/SchedulerLoopTest.java)
   proves an external heartbeat/capacity signal can wake the idle loop without
   being mistaken for shutdown.
+- [`SchedulerLoopTest#wakeupDuringACycleDoesNotInterruptItsWork`](../taskflow-core/src/test/java/server/scheduler/SchedulerLoopTest.java)
+  proves a signal during a cycle starts another cycle without interrupting the
+  current one.
 - [`JobCompletionServiceBatchTest#dueTerminalDeliveryRetriesUseBoundedBatchAndExactNextWake`](../taskflow-core/src/test/java/server/scheduler/JobCompletionServiceBatchTest.java)
   proves due terminal retries are batch-bounded and publish an exact next wake
   time.

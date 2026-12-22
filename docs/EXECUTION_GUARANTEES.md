@@ -369,7 +369,7 @@ nodes may enable the requester role, executor role, or both.
   deterministic 500 ms recheck makes the prior waiting generation eligible;
   pending-task indexing alone cannot bypass the wait state. Capability-changing
   heartbeats wake an idle scheduler even though the registry update occurs
-  outside its mailbox.
+  outside its mailbox. A wake-up never interrupts a running cycle.
 - Continuous messages cannot starve deadlines because the message stage ends at
   its limit. Continuous deadlines cannot starve task results because mailbox
   messages are always processed first. Within that stage, one queued task result
