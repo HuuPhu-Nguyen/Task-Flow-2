@@ -158,7 +158,11 @@ nodes may enable the requester role, executor role, or both.
   retried periodically while it runs. The order is persistent broker write,
   publisher confirmation, mandatory-return routing determination, then the
   conditional SQLite sent mark. Only success at all four boundaries removes the
-  row from the pending set.
+  row from the pending set. RabbitMQ sends a mandatory return before its
+  confirm, so the routing outcome is already known when the confirm arrives and
+  the publisher does not wait for it separately; this is proved against a live
+  broker by
+  [RabbitMqTransportLiveTest](../taskflow-transport-rabbitmq/src/test/java/transport/rabbitmq/RabbitMqTransportLiveTest.java).
 - A connection exception, broker nack, confirm timeout, mandatory return, or
   failed SQLite sent mark leaves the exact row pending. Failed/unconfirmed
   broker attempts record attempt metadata; a sent-mark failure is logged and

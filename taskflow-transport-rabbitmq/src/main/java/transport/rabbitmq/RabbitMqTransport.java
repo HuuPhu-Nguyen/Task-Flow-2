@@ -27,7 +27,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -35,7 +34,6 @@ import java.util.concurrent.atomic.AtomicLong;
 
 public class RabbitMqTransport implements BrokerTransport {
     private static final Logger LOGGER = LoggerFactory.getLogger(RabbitMqTransport.class);
-    private static final long MANDATORY_RETURN_WAIT_MILLIS = 250L;
     private static final int PERSISTENT_DELIVERY_MODE = 2;
 
     private final RabbitMqTransportConfig config;
@@ -45,6 +43,8 @@ public class RabbitMqTransport implements BrokerTransport {
     private final Connection connection;
     private final Channel channel;
     private final RabbitMqTransportMetrics metrics = new RabbitMqTransportMetrics();
+    // RabbitMQ sends basic.return before the confirm, so once a mandatory publish is
+    // confirmed, its future already holds the return if the message was unroutable.
     private final Map<String, CompletableFuture<Return>> mandatoryReturns = new ConcurrentHashMap<>();
     private final Map<String, Channel> consumerChannels = new ConcurrentHashMap<>();
     private final AtomicBoolean connectionUsable = new AtomicBoolean();
@@ -315,17 +315,16 @@ public class RabbitMqTransport implements BrokerTransport {
             if (!mandatory) {
                 return true;
             }
-            try {
-                Return returnedMessage = returned.get(MANDATORY_RETURN_WAIT_MILLIS, TimeUnit.MILLISECONDS);
-                LOGGER.warn("event=rabbitmq_publish_unroutable route={} routing_key={} reply_code={} reply_text={}",
-                        message.route().name(),
-                        returnedMessage.getRoutingKey(),
-                        returnedMessage.getReplyCode(),
-                        returnedMessage.getReplyText());
-                return false;
-            } catch (TimeoutException expectedWhenRouted) {
+            Return returnedMessage = returned.getNow(null);
+            if (returnedMessage == null) {
                 return true;
             }
+            LOGGER.warn("event=rabbitmq_publish_unroutable route={} routing_key={} reply_code={} reply_text={}",
+                    message.route().name(),
+                    returnedMessage.getRoutingKey(),
+                    returnedMessage.getReplyCode(),
+                    returnedMessage.getReplyText());
+            return false;
         } finally {
             if (mandatory) {
                 mandatoryReturns.remove(messageId);
@@ -572,17 +571,16 @@ public class RabbitMqTransport implements BrokerTransport {
                     return false;
                 }
             }
-            try {
-                Return returnedMessage = returned.get(MANDATORY_RETURN_WAIT_MILLIS, TimeUnit.MILLISECONDS);
-                LOGGER.error("event=rabbitmq_settlement_publish_unroutable exchange={} routing_key={} reply_code={} reply_text={}",
-                        exchange,
-                        returnedMessage.getRoutingKey(),
-                        returnedMessage.getReplyCode(),
-                        returnedMessage.getReplyText());
-                return false;
-            } catch (TimeoutException expectedWhenRouted) {
+            Return returnedMessage = returned.getNow(null);
+            if (returnedMessage == null) {
                 return true;
             }
+            LOGGER.error("event=rabbitmq_settlement_publish_unroutable exchange={} routing_key={} reply_code={} reply_text={}",
+                    exchange,
+                    returnedMessage.getRoutingKey(),
+                    returnedMessage.getReplyCode(),
+                    returnedMessage.getReplyText());
+            return false;
         } finally {
             mandatoryReturns.remove(messageId);
         }

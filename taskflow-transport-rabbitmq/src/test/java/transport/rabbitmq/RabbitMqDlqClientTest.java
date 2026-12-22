@@ -201,6 +201,26 @@ class RabbitMqDlqClientTest {
     }
 
     @Test
+    void confirmedRedriveDoesNotBlockAfterTheConfirm() throws Exception {
+        FakeChannel fakeChannel = new FakeChannel();
+        fakeChannel.interruptAfterConfirm = true;
+        fakeChannel.deliveries.add(response(14L, heartbeatBody(), properties("msg-no-wait", "heartbeats", 1L, Map.of())));
+
+        RabbitMqDlqDecisionResult result;
+        boolean interruptPreserved;
+        try (RabbitMqDlqClient client = client(fakeChannel)) {
+            // The thread is interrupted at the confirm, so any later blocking wait would throw.
+            result = client.redriveNext();
+        } finally {
+            interruptPreserved = Thread.interrupted();
+        }
+
+        assertEquals(RabbitMqDlqDecisionResult.Status.REDRIVEN, result.status());
+        assertEquals(List.of(14L), fakeChannel.ackedTags);
+        assertTrue(interruptPreserved);
+    }
+
+    @Test
     void redriveLeavesMalformedPoisonMessageInDlq() throws Exception {
         FakeChannel fakeChannel = new FakeChannel();
         byte[] body = "{not valid json".getBytes(StandardCharsets.UTF_8);
@@ -479,6 +499,7 @@ class RabbitMqDlqClientTest {
         private boolean confirmResult = true;
         private boolean confirmTimeout;
         private boolean returnMandatoryPublish;
+        private boolean interruptAfterConfirm;
         private String publishedExchange;
         private String publishedRoutingKey;
         private boolean publishedMandatory;
@@ -561,6 +582,9 @@ class RabbitMqDlqClientTest {
                     confirmTimeoutMillis = (Long) args[0];
                     if (confirmTimeout) {
                         throw new TimeoutException("confirm timed out");
+                    }
+                    if (interruptAfterConfirm) {
+                        Thread.currentThread().interrupt();
                     }
                     yield confirmResult;
                 }

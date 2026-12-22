@@ -184,6 +184,42 @@ class RabbitMqTransportPublishConfirmTest {
         assertEquals("jobs.result.peer-1", fakeChannel.routingKey);
     }
 
+    @Test
+    void peerPublishReturnsFalseWhenConnectionThreadDeliversReturnBeforeConfirm() throws Exception {
+        FakeChannel fakeChannel = new FakeChannel();
+        fakeChannel.returnWhileWaitingForConfirm = true;
+
+        try (RabbitMqTransport transport = transport(fakeChannel)) {
+            assertFalse(transport.publishToPeer(
+                    TransportRoute.TASK_ASSIGN,
+                    "peer-1",
+                    message(TransportRoute.TASK_ASSIGN)
+            ));
+        }
+    }
+
+    @Test
+    void confirmedPeerPublishDoesNotBlockAfterTheConfirm() throws Exception {
+        FakeChannel fakeChannel = new FakeChannel();
+        fakeChannel.interruptAfterConfirm = true;
+
+        boolean published;
+        boolean interruptPreserved;
+        try (RabbitMqTransport transport = transport(fakeChannel)) {
+            // The thread is interrupted at the confirm, so any later blocking wait would throw.
+            published = transport.publishToPeer(
+                    TransportRoute.TASK_ASSIGN,
+                    "peer-1",
+                    message(TransportRoute.TASK_ASSIGN)
+            );
+        } finally {
+            interruptPreserved = Thread.interrupted();
+        }
+
+        assertTrue(published);
+        assertTrue(interruptPreserved);
+    }
+
     private static RabbitMqTransport transport(FakeChannel fakeChannel) throws Exception {
         return transport(fakeChannel, config());
     }
@@ -259,9 +295,12 @@ class RabbitMqTransportPublishConfirmTest {
         private boolean confirmResult = true;
         private boolean confirmTimeout;
         private boolean returnMandatoryPublish;
+        private boolean returnWhileWaitingForConfirm;
+        private boolean interruptAfterConfirm;
         private boolean failConfirmSelect;
         private boolean failPublish;
         private boolean failConfirmWait;
+        private String exchange;
         private String routingKey;
         private boolean mandatory;
         private AMQP.BasicProperties properties;
@@ -301,6 +340,7 @@ class RabbitMqTransportPublishConfirmTest {
                     yield null;
                 }
                 case "basicPublish" -> {
+                    exchange = (String) args[0];
                     routingKey = (String) args[1];
                     mandatory = (Boolean) args[2];
                     AMQP.BasicProperties properties = (AMQP.BasicProperties) args[3];
@@ -310,14 +350,7 @@ class RabbitMqTransportPublishConfirmTest {
                         throw new IOException("broker publish failed");
                     }
                     if (returnMandatoryPublish && returnCallback != null) {
-                        returnCallback.handle(new Return(
-                                312,
-                                "NO_ROUTE",
-                                (String) args[0],
-                                routingKey,
-                                properties,
-                                body
-                        ));
+                        returnUnroutable();
                     }
                     yield null;
                 }
@@ -343,6 +376,14 @@ class RabbitMqTransportPublishConfirmTest {
                     if (confirmTimeout) {
                         throw new TimeoutException("confirm timed out");
                     }
+                    if (returnWhileWaitingForConfirm) {
+                        // RabbitMQ delivers basic.return on the connection thread, before the confirm.
+                        Thread connectionThread = Thread.ofPlatform().start(this::returnUnroutable);
+                        connectionThread.join();
+                    }
+                    if (interruptAfterConfirm) {
+                        Thread.currentThread().interrupt();
+                    }
                     yield confirmResult;
                 }
                 case "close" -> {
@@ -352,6 +393,10 @@ class RabbitMqTransportPublishConfirmTest {
                 case "isOpen" -> true;
                 default -> defaultValue(method.getReturnType());
             };
+        }
+
+        private void returnUnroutable() {
+            returnCallback.handle(new Return(312, "NO_ROUTE", exchange, routingKey, properties, body));
         }
     }
 

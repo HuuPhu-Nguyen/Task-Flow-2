@@ -1,7 +1,6 @@
 package server;
 
 import com.google.gson.Gson;
-import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
@@ -38,7 +37,6 @@ import transport.OutboundTransportMessage;
 import transport.TransportAcknowledgement;
 import transport.TransportRoute;
 import transport.rabbitmq.RabbitMqRecoveryPolicy;
-import transport.rabbitmq.RabbitMqMessageCodec;
 import transport.rabbitmq.RabbitMqTopology;
 import transport.rabbitmq.RabbitMqTransport;
 import transport.rabbitmq.RabbitMqTransportConfig;
@@ -92,14 +90,6 @@ public class CorrectnessChaosExperiment {
     private static final long POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(25L);
     private static final long PROGRESS_POLL_NANOS =
             TimeUnit.SECONDS.toNanos(1L);
-    private static final String DELIVERY_ATTEMPT_HEADER =
-            "x-taskflow-delivery-attempt";
-    private static final String ORIGINAL_ROUTING_KEY_HEADER =
-            "x-taskflow-original-routing-key";
-    private static final String ORIGINAL_EXCHANGE_HEADER =
-            "x-taskflow-original-exchange";
-    private static final String ORIGINAL_MESSAGE_ID_HEADER =
-            "x-taskflow-original-message-id";
 
     @Test
     void allJobsTerminateAfterFailuresStop() throws Exception {
@@ -1042,7 +1032,6 @@ public class CorrectnessChaosExperiment {
             private RabbitMqOutboxReplayer outboxReplayer;
             private SchedulerMailbox.BrokerIngress ingress;
             private BlockingQueue<MessageEnvelope> mailbox;
-            private FastConfirmedPublisher assignmentPublisher;
             private boolean closed;
 
             private void start() throws Exception {
@@ -1070,7 +1059,6 @@ public class CorrectnessChaosExperiment {
                         new DuplicatingSchedulerOutput(
                                 new RabbitMqSchedulerOutput(transport)
                         );
-                assignmentPublisher = new FastConfirmedPublisher();
                 scheduler = new TaskScheduler(
                         mailbox,
                         registry,
@@ -1275,9 +1263,6 @@ public class CorrectnessChaosExperiment {
                 if (transport != null) {
                     transport.close();
                 }
-                if (assignmentPublisher != null) {
-                    assignmentPublisher.close();
-                }
                 if (outboxReplayer != null) {
                     outboxReplayer.close();
                 }
@@ -1311,16 +1296,7 @@ public class CorrectnessChaosExperiment {
                         PeerInfo peer,
                         TaskAssignMessage message
                 ) throws Exception {
-                    BrokerOutboxStore.OutboxMessage routed =
-                            delegate.taskAssignmentOutboxMessage(
-                                    peer,
-                                    message
-                            );
-                    if (!publishAssignment(routed)) {
-                        throw new IllegalStateException(
-                                "Task assignment was not confirmed."
-                        );
-                    }
+                    delegate.sendTask(peer, message);
                 }
 
                 @Override
@@ -1362,11 +1338,7 @@ public class CorrectnessChaosExperiment {
                 public synchronized boolean publishOutbox(
                         BrokerOutboxStore.OutboxRecord record
                 ) throws Exception {
-                    if (record.message().route()
-                            != TransportRoute.TASK_ASSIGN) {
-                        return delegate.publishOutbox(record);
-                    }
-                    boolean published = publishAssignment(record.message());
+                    boolean published = delegate.publishOutbox(record);
                     if (!published
                             || !(record.message().message()
                             instanceof TaskAssignMessage assignment)) {
@@ -1378,34 +1350,12 @@ public class CorrectnessChaosExperiment {
                             .contains(ordinal)) {
                         return true;
                     }
-                    if (!publishAssignment(record.message())) {
+                    if (!delegate.publishOutbox(record)) {
                         return false;
                     }
                     duplicatedAssignmentOrdinals.add(ordinal);
                     duplicateAssignmentsPublished.incrementAndGet();
                     return true;
-                }
-
-                private boolean publishAssignment(
-                        BrokerOutboxStore.OutboxMessage message
-                ) throws Exception {
-                    if (message.route() != TransportRoute.TASK_ASSIGN) {
-                        throw new IllegalArgumentException(
-                                "Fast publisher only accepts assignments."
-                        );
-                    }
-                    return assignmentPublisher.publish(
-                            new OutboundTransportMessage(
-                                    message.route(),
-                                    message.fromNodeId(),
-                                    message.message()
-                            ),
-                            new RabbitMqTopology(transportConfig)
-                                    .peerRoutingKey(
-                                    message.route(),
-                                    message.peerNodeId()
-                            )
-                    );
                 }
             }
         }
@@ -1417,7 +1367,6 @@ public class CorrectnessChaosExperiment {
             private final AtomicBoolean restartInProgress =
                     new AtomicBoolean();
             private volatile RabbitMqTransport transport;
-            private volatile FastConfirmedPublisher resultPublisher;
             private boolean closed;
 
             private WorkerRuntime(String workerId) {
@@ -1438,20 +1387,16 @@ public class CorrectnessChaosExperiment {
                         transportConfig,
                         recoveryPolicy
                 );
-                FastConfirmedPublisher publisher = null;
+                // Visible before subscribing, so the first assignment can publish its result.
+                transport = replacement;
                 try {
-                    publisher = new FastConfirmedPublisher();
                     replacement.subscribePeer(
                             TransportRoute.TASK_ASSIGN,
                             workerId,
                             this::handleAssignment
                     );
-                    resultPublisher = publisher;
-                    transport = replacement;
                 } catch (Exception failure) {
-                    if (publisher != null) {
-                        publisher.close();
-                    }
+                    transport = null;
                     replacement.close();
                     throw failure;
                 }
@@ -1519,14 +1464,13 @@ public class CorrectnessChaosExperiment {
                         true,
                         ""
                 );
-                FastConfirmedPublisher current = resultPublisher;
+                RabbitMqTransport current = transport;
                 if (current == null || !current.publish(
                         new OutboundTransportMessage(
                                 TransportRoute.TASK_RESULT,
                                 workerId,
                                 result
-                        ),
-                        TransportRoute.TASK_RESULT.routingKey()
+                        )
                 )) {
                     throw new IllegalStateException(
                             "Task-result publication was not confirmed."
@@ -1539,7 +1483,7 @@ public class CorrectnessChaosExperiment {
                                 TransportRoute.TASK_RESULT,
                                 workerId,
                                 result
-                        ), TransportRoute.TASK_RESULT.routingKey())) {
+                        ))) {
                             throw new IllegalStateException(
                                     "Duplicate task-result publication "
                                             + "was not confirmed."
@@ -1555,18 +1499,13 @@ public class CorrectnessChaosExperiment {
 
             private synchronized void closeTransport() throws Exception {
                 RabbitMqTransport current = transport;
-                FastConfirmedPublisher currentPublisher = resultPublisher;
                 transport = null;
-                resultPublisher = null;
-                if (currentPublisher != null) {
-                    currentPublisher.close();
-                }
                 if (current != null) {
                     accumulateTransportMetrics(current);
                     try {
                         current.close();
-                    } catch (com.rabbitmq.client.AlreadyClosedException ignored) {
-                        // Broker termination already closed this worker.
+                    } catch (com.rabbitmq.client.ShutdownSignalException ignored) {
+                        // The broker or an interrupted delivery already closed this worker.
                     }
                 }
             }
@@ -1608,98 +1547,13 @@ public class CorrectnessChaosExperiment {
                 }
                 closed = true;
                 RabbitMqTransport current = transport;
-                FastConfirmedPublisher currentPublisher = resultPublisher;
                 transport = null;
-                resultPublisher = null;
-                if (currentPublisher != null) {
-                    currentPublisher.close();
-                }
                 if (current != null) {
                     accumulateTransportMetrics(current);
                     try {
                         current.close();
-                    } catch (com.rabbitmq.client.AlreadyClosedException ignored) {
-                        // Broker termination already closed this worker.
-                    }
-                }
-            }
-        }
-
-        /**
-         * The experiment predeclares every destination. This bounded publisher
-         * preserves protocol encoding, persistent delivery, retry-origin
-         * headers, and broker confirms without imposing the production
-         * adapter's mandatory peer-route observation delay on each lightweight
-         * assignment or result.
-         */
-        private final class FastConfirmedPublisher implements AutoCloseable {
-            private final RabbitMqMessageCodec codec =
-                    new RabbitMqMessageCodec();
-            private final Connection connection;
-            private final Channel channel;
-            private final RabbitMqTopology topology =
-                    new RabbitMqTopology(transportConfig);
-
-            private FastConfirmedPublisher() throws Exception {
-                connection = connectionFactory(transportConfig).newConnection();
-                channel = connection.createChannel();
-                channel.confirmSelect();
-            }
-
-            private synchronized boolean publish(
-                    OutboundTransportMessage outbound,
-                    String routingKey
-            ) throws Exception {
-                String messageId = UUID.randomUUID().toString();
-                AMQP.BasicProperties properties =
-                        new AMQP.BasicProperties.Builder()
-                                .messageId(messageId)
-                                .contentType("application/json")
-                                .contentEncoding(
-                                        StandardCharsets.UTF_8.name()
-                                )
-                                .deliveryMode(2)
-                                .timestamp(
-                                        java.util.Date.from(Instant.now())
-                                )
-                                .headers(Map.of(
-                                        DELIVERY_ATTEMPT_HEADER,
-                                        1,
-                                        ORIGINAL_ROUTING_KEY_HEADER,
-                                        routingKey,
-                                        ORIGINAL_EXCHANGE_HEADER,
-                                        topology.exchangeName(),
-                                        ORIGINAL_MESSAGE_ID_HEADER,
-                                        messageId
-                                ))
-                                .build();
-                channel.basicPublish(
-                        topology.exchangeName(),
-                        routingKey,
-                        false,
-                        properties,
-                        codec.encode(outbound)
-                );
-                return channel.waitForConfirms(
-                        transportConfig.publisherConfirmTimeoutMillis()
-                );
-            }
-
-            @Override
-            public void close() {
-                try {
-                    if (channel.isOpen()) {
-                        channel.close();
-                    }
-                } catch (Exception ignored) {
-                    // A broker restart may already own this close edge.
-                } finally {
-                    try {
-                        if (connection.isOpen()) {
-                            connection.close();
-                        }
-                    } catch (Exception ignored) {
-                        // A broker restart may already own this close edge.
+                    } catch (com.rabbitmq.client.ShutdownSignalException ignored) {
+                        // The broker or an interrupted delivery already closed this worker.
                     }
                 }
             }

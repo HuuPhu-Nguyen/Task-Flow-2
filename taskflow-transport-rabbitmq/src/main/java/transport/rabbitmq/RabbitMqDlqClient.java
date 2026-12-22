@@ -22,12 +22,10 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 public class RabbitMqDlqClient implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(RabbitMqDlqClient.class);
-    private static final long MANDATORY_RETURN_WAIT_MILLIS = 250L;
     private static final String HEADER_X_DEATH = "x-death";
     private static final String HEADER_REDRIVE_COUNT = "x-taskflow-redrive-count";
     private static final String HEADER_DECISION = "x-taskflow-dlq-decision";
@@ -41,6 +39,8 @@ public class RabbitMqDlqClient implements AutoCloseable {
     private final RabbitMqMessageCodec codec;
     private final Connection connection;
     private final Channel channel;
+    // RabbitMQ sends basic.return before the confirm, so once a mandatory publish is
+    // confirmed, its future already holds the return if the message was unroutable.
     private final Map<String, CompletableFuture<Return>> mandatoryReturns = new ConcurrentHashMap<>();
 
     public RabbitMqDlqClient(RabbitMqTransportConfig config) throws Exception {
@@ -524,17 +524,16 @@ public class RabbitMqDlqClient implements AutoCloseable {
                     return false;
                 }
             }
-            try {
-                Return returnedMessage = returned.get(MANDATORY_RETURN_WAIT_MILLIS, TimeUnit.MILLISECONDS);
-                LOGGER.warn("event=rabbitmq_dlq_publish_unroutable exchange={} routing_key={} reply_code={} reply_text={}",
-                        exchange,
-                        returnedMessage.getRoutingKey(),
-                        returnedMessage.getReplyCode(),
-                        returnedMessage.getReplyText());
-                return false;
-            } catch (TimeoutException expectedWhenRouted) {
+            Return returnedMessage = returned.getNow(null);
+            if (returnedMessage == null) {
                 return true;
             }
+            LOGGER.warn("event=rabbitmq_dlq_publish_unroutable exchange={} routing_key={} reply_code={} reply_text={}",
+                    exchange,
+                    returnedMessage.getRoutingKey(),
+                    returnedMessage.getReplyCode(),
+                    returnedMessage.getReplyText());
+            return false;
         } finally {
             mandatoryReturns.remove(messageId);
         }

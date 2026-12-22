@@ -6,6 +6,8 @@ import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.DeliverCallback;
 import com.rabbitmq.client.Delivery;
 import com.rabbitmq.client.Envelope;
+import com.rabbitmq.client.Return;
+import com.rabbitmq.client.ReturnCallback;
 import org.junit.jupiter.api.Test;
 import protocol.PongMessage;
 import transport.DeliveryDisposition;
@@ -101,6 +103,43 @@ class RabbitMqTransportDeliveryDispositionTest {
         assertEquals("transient_infrastructure_failure",
                 channel.publishedProperties.getHeaders().get(RabbitMqRetryHeaders.FAILURE_REASON));
         assertEquals(DeliveryDisposition.RETRY_TRANSIENT, channel.acknowledgement.get().settledDisposition());
+    }
+
+    @Test
+    void unroutableRetryPublishDoesNotAcknowledgeTheSource() throws Exception {
+        RecordingChannel channel = new RecordingChannel();
+        channel.returnPublishBeforeConfirm = true;
+
+        try (RabbitMqTransport transport = transport(channel)) {
+            transport.subscribe(TransportRoute.HEARTBEAT, delivery -> {
+                throw new IOException("broker dependency unavailable");
+            });
+            channel.deliver(validHeartbeat());
+        }
+
+        assertEquals(1, channel.publishCount);
+        assertSettlement(channel, 0, 0, 1);
+    }
+
+    @Test
+    void retryPublishDoesNotBlockAfterTheConfirm() throws Exception {
+        RecordingChannel channel = new RecordingChannel();
+        channel.interruptAfterConfirm = true;
+
+        boolean interruptPreserved;
+        try (RabbitMqTransport transport = transport(channel)) {
+            transport.subscribe(TransportRoute.HEARTBEAT, delivery -> {
+                throw new IOException("broker dependency unavailable");
+            });
+            // The thread is interrupted at the confirm, so any later blocking wait would throw.
+            channel.deliver(validHeartbeat());
+        } finally {
+            interruptPreserved = Thread.interrupted();
+        }
+
+        assertEquals(1, channel.publishCount);
+        assertSettlement(channel, 1, 0, 0);
+        assertTrue(interruptPreserved);
     }
 
     @Test
@@ -224,8 +263,13 @@ class RabbitMqTransportDeliveryDispositionTest {
         private int nackCount;
         private int rejectCount;
         private int publishCount;
+        private boolean returnPublishBeforeConfirm;
+        private boolean interruptAfterConfirm;
+        private ReturnCallback returnCallback;
         private String publishedExchange;
+        private String publishedRoutingKey;
         private AMQP.BasicProperties publishedProperties;
+        private byte[] publishedBody;
         private int prefetchCount;
         private String requestedConsumerTag;
         private String cancelledConsumerTag;
@@ -274,11 +318,32 @@ class RabbitMqTransportDeliveryDispositionTest {
                 case "basicPublish" -> {
                     publishCount++;
                     publishedExchange = (String) args[0];
+                    publishedRoutingKey = (String) args[1];
                     publishedProperties = (AMQP.BasicProperties) args[3];
+                    publishedBody = (byte[]) args[4];
                     yield null;
                 }
-                case "waitForConfirms" -> true;
-                case "close", "confirmSelect", "addReturnListener" -> null;
+                case "addReturnListener" -> {
+                    returnCallback = (ReturnCallback) args[0];
+                    yield null;
+                }
+                case "waitForConfirms" -> {
+                    if (returnPublishBeforeConfirm) {
+                        returnCallback.handle(new Return(
+                                312,
+                                "NO_ROUTE",
+                                publishedExchange,
+                                publishedRoutingKey,
+                                publishedProperties,
+                                publishedBody
+                        ));
+                    }
+                    if (interruptAfterConfirm) {
+                        Thread.currentThread().interrupt();
+                    }
+                    yield true;
+                }
+                case "close", "confirmSelect" -> null;
                 case "isOpen" -> true;
                 default -> defaultValue(method.getReturnType());
             };

@@ -89,24 +89,47 @@ class RabbitMqTransportLiveTest {
                     assertDelivery(jobResultReceived, jobResultFailure,
                             () -> assertPeerJobResultDelivery(delivery));
                 });
-                transport.publishToPeer(
-                        TransportRoute.JOB_RESULT,
-                        "peer-live",
-                        new OutboundTransportMessage(
-                                TransportRoute.JOB_RESULT,
-                                "COORDINATOR",
-                                new JobResultMessage(
-                                        "COORDINATOR",
-                                        Instant.now().toString(),
-                                        "job-live",
-                                        "TEXT_ANALYSIS",
-                                        true,
-                                        List.of()
-                                )
-                        )
-                );
+                publishPeerJobResult(transport, "peer-live");
                 awaitDelivery(jobResultReceived, jobResultFailure, "peer JOB_RESULT");
                 transport.cancel(resultConsumer);
+            }
+        } finally {
+            cleanup(config, topology, "peer-live");
+        }
+    }
+
+    @Test
+    void detectsEveryUnroutablePeerPublishAtTheConfirmAgainstLiveBroker() throws Exception {
+        Assumptions.assumeTrue(liveTestEnabled(),
+                "Set -D" + LIVE_TEST_PROPERTY + "=true or " + LIVE_TEST_ENV + "=true to run live RabbitMQ tests.");
+
+        int publishesPerPeer = 200;
+        String token = "it-returns-" + UUID.randomUUID().toString().replace("-", "");
+        RabbitMqTransportConfig config = liveConfig(token);
+        RabbitMqTopology topology = new RabbitMqTopology(config);
+
+        try {
+            cleanup(config, topology, "peer-live");
+
+            try (RabbitMqTransport transport = new RabbitMqTransport(config)) {
+                transport.declareTopology();
+
+                CountDownLatch received = new CountDownLatch(publishesPerPeer);
+                AtomicReference<Throwable> failure = new AtomicReference<>();
+                transport.subscribePeer(TransportRoute.JOB_RESULT, "peer-live", delivery ->
+                        assertDelivery(received, failure, () -> {
+                            assertPeerJobResultDelivery(delivery);
+                            // Settled before the latch opens, so closing the transport cannot race the last ack.
+                            delivery.acknowledgement().ack();
+                        }));
+
+                // Alternating outcomes would expose a return that arrives after its own confirm.
+                for (int publish = 1; publish <= publishesPerPeer; publish++) {
+                    assertTrue(publishPeerJobResult(transport, "peer-live"), "routable publish " + publish);
+                    assertFalse(publishPeerJobResult(transport, "peer-missing"), "unroutable publish " + publish);
+                }
+
+                awaitDelivery(received, failure, "every routable peer JOB_RESULT");
             }
         } finally {
             cleanup(config, topology, "peer-live");
@@ -557,6 +580,25 @@ class RabbitMqTransportLiveTest {
         assertEquals("job-live", message.getJobId());
         assertEquals("TEXT_ANALYSIS", message.getTaskType());
         assertTrue(message.isSuccessful());
+    }
+
+    private static boolean publishPeerJobResult(RabbitMqTransport transport, String peerId) throws Exception {
+        return transport.publishToPeer(
+                TransportRoute.JOB_RESULT,
+                peerId,
+                new OutboundTransportMessage(
+                        TransportRoute.JOB_RESULT,
+                        "COORDINATOR",
+                        new JobResultMessage(
+                                "COORDINATOR",
+                                Instant.now().toString(),
+                                "job-live",
+                                "TEXT_ANALYSIS",
+                                true,
+                                List.of()
+                        )
+                )
+        );
     }
 
     private static boolean publishHeartbeat(RabbitMqTransport transport) throws Exception {
