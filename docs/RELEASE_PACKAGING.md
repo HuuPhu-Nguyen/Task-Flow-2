@@ -144,6 +144,13 @@ java -jar taskflow-peer\target\taskflow-peer-1.0-SNAPSHOT-executor-runtime.jar -
 java -cp taskflow-gui\target\taskflow-gui-1.0-SNAPSHOT.jar gui.PeerAppLauncher --help
 ```
 
+The shaded jars leave out the signature files of their dependencies
+(`META-INF/*.SF`, `*.DSA`, and `*.RSA`). Such a signature does not match the
+merged jar, so Java would refuse to start it with `Invalid signature file
+digest`. The filter is in the root `pom.xml`. Push-fast starts the coordinator
+and requester packages on every push, so a package that cannot start fails the
+build.
+
 The coordinator package also exposes the operator inspection command:
 
 ```powershell

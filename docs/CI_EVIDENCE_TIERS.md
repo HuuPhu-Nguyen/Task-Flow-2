@@ -16,7 +16,7 @@ contracts.
 
 | Tier | Trigger | Runner and bound | Evidence | Retained output |
 |---|---|---|---|---|
-| Push-fast | every branch push, pull request, or manual dispatch of `ci.yml` | GitHub-hosted Ubuntu; 30 minutes | full production/test compilation; non-infrastructure unit/component tests; exact architecture classes; default eight-seed x 32-step scheduler model; whitespace | Surefire reports on failure, 14 days |
+| Push-fast | every branch push, pull request, or manual dispatch of `ci.yml` | GitHub-hosted Ubuntu; 30 minutes | full production/test compilation; non-infrastructure unit/component tests; exact architecture classes; default eight-seed x 32-step scheduler model; start of the packaged coordinator and requester programs; whitespace | Surefire reports on failure, 14 days |
 | Push-integration | every branch push, pull request, or manual dispatch of `ci.yml` | GitHub-hosted Ubuntu with a pinned RabbitMQ service and Docker; 45 minutes | SQLite migrations and reusable persistence contract; real MinIO contract; reusable RabbitMQ/Testcontainers contract; focused live coordinator/transport, participant, and GUI service-adapter integration | Surefire reports on every run, 14 days |
 | Scheduled chaos | Mondays at 04:17 UTC or manual dispatch of `scheduled-chaos.yml` | GitHub-hosted Ubuntu with Docker; 120 minutes | 32 seeds x 128 generated model steps; managed coordinator broker-recovery and process-kill matrices; reduced 10,000-task mixed duplicate/delay/executor-termination/broker-restart/coordinator-restart run | commit/seed/bounds, mixed-chaos raw files, and every Surefire report even on failure, 30 days |
 | Manual benchmark | explicit dispatch of `manual-benchmarks.yml` | labeled `[self-hosted, windows, x64, taskflow-benchmark]` runner; 360 minutes | unchanged report-grade 100,000-task correctness-chaos verifier, scaling verifier, or both | complete raw report bundles and Surefire reports, 90 days |
@@ -38,6 +38,10 @@ visible as an architecture or state-model failure rather than hidden inside
 one broad reactor result. The model defaults remain the checked-in seeds in
 [`MODEL_BASED_TESTING.md`](MODEL_BASED_TESTING.md).
 
+One step builds the shaded coordinator and requester packages and runs their
+`--help`. Tests load classes from the module folders, so only this step detects
+a package that Java cannot start.
+
 Local PowerShell equivalent:
 
 ```powershell
@@ -52,6 +56,11 @@ Local PowerShell equivalent:
   -pl taskflow-coordinator -am `
   "-Dtest=TaskFlowModelPropertyTest" `
   "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd --batch-mode --no-transfer-progress `
+  -pl "taskflow-coordinator,taskflow-peer" -am `
+  -Psubmitter-runtime -DskipTests package
+java -jar taskflow-coordinator\target\taskflow-coordinator-1.0-SNAPSHOT-coordinator-runtime.jar --help
+java -jar taskflow-peer\target\taskflow-peer-1.0-SNAPSHOT-submitter-runtime.jar --help
 git diff-tree --check --no-commit-id --root -r HEAD
 ```
 
