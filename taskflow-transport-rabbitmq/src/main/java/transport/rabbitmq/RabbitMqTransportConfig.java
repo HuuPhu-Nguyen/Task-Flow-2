@@ -1,6 +1,7 @@
 package transport.rabbitmq;
 
 import protocol.NumericSettings;
+import protocol.PayloadLimits;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +26,7 @@ public record RabbitMqTransportConfig(
 ) {
     public static final int DEFAULT_PORT = 5672;
     public static final List<Long> DEFAULT_RETRY_DELAYS_MILLIS = List.of(1000L, 5000L, 30000L);
+    private static final int OTHER_MESSAGE_FIELDS_BYTES = 1024 * 1024;
 
     public RabbitMqTransportConfig {
         if (host == null || host.isBlank()) {
@@ -129,6 +131,17 @@ public record RabbitMqTransportConfig(
                 "dead-letter",
                 DEFAULT_RETRY_DELAYS_MILLIS
         );
+    }
+
+    /**
+     * The size up to which a connection accepts a message. The RabbitMQ client closes
+     * the connection of a receiver above it, so it covers every payload that
+     * {@link PayloadLimits} allows, plus the other fields of the message.
+     */
+    static int maxInboundMessageBytes() {
+        long payloadBytes = Math.max(PayloadLimits.maxJobPayloadBytes(), PayloadLimits.maxResultBytes());
+        return (int) Math.min(payloadBytes, Integer.MAX_VALUE - OTHER_MESSAGE_FIELDS_BYTES)
+                + OTHER_MESSAGE_FIELDS_BYTES;
     }
 
     public static RabbitMqTransportConfig fromEnvironment() {

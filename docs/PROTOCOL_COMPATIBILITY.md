@@ -265,6 +265,11 @@ applicable input/result bound returns `max_referenced_payload_bytes`. A valid
 reference owned by another assignment returns
 `invalid_task_output_reference`.
 
+The coordinator checks a final `JOB_RESULT` before it saves the message. If the
+results of a finished job exceed the limit, the requester gets an unsuccessful
+`JOB_RESULT` without results instead, with the reason in `errorMessage`. See
+[Large Job Results](PAYLOAD_STORAGE.md#large-job-results).
+
 Invalid `JOB_SUBMIT` and `JOB_RESULT_REQUEST` messages that reach the scheduler
 are converted to failed `JOB_RESULT` responses when the requester can be
 routed. Invalid non-submit messages are rejected or dropped. This is a

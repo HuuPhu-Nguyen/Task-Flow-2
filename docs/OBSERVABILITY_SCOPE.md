@@ -285,6 +285,8 @@ Final result delivery and abandoned states:
   attempt.
 - `job_result_delivery_abandoned` records final-result delivery exhaustion with
   attempt count, requester, success flag, and reason.
+- `job_result_undeliverable` records that the results of a finished job are too
+  large for one message. The requester gets the reason instead.
 - `job_terminal_persistence_deferred` records a non-outbox terminal write
   that did not commit; final-result delivery is suppressed and the active
   pending-completion projection remains available for retry.

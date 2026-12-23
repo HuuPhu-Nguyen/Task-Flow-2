@@ -685,6 +685,7 @@ public class RabbitMqDlqClient implements AutoCloseable {
         factory.setUsername(config.username());
         factory.setPassword(config.password());
         factory.setVirtualHost(config.virtualHost());
+        factory.setMaxInboundMessageBodySize(RabbitMqTransportConfig.maxInboundMessageBytes());
         factory.setAutomaticRecoveryEnabled(true);
         Connection connection = factory.newConnection("taskflow-rabbitmq-dlq");
         try {

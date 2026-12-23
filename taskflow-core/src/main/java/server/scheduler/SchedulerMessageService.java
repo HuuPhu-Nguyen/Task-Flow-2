@@ -779,7 +779,8 @@ final class SchedulerMessageService {
         }
     }
 
-    private void sendRequestedJobResult(String requesterNodeId, JobResultMessage response) throws Exception {
+    private void sendRequestedJobResult(String requesterNodeId, JobResultMessage result) throws Exception {
+        JobResultMessage response = jobCompletions.deliverable(result);
         try {
             if (!output.sendJobResult(requesterNodeId, response)) {
                 events.error("job_result_requester_missing", events.fields(

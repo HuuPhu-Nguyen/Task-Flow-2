@@ -3,6 +3,7 @@ package server;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import protocol.JobResultMessage;
+import protocol.PayloadLimits;
 import protocol.RequesterTokens;
 import protocol.TaskAssignMessage;
 import server.db.BrokerOutboxStore;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -86,6 +88,32 @@ class JobFinalizationCrashTest {
                 assertEquals(durableOutboxId, replayOutput.lastPublished().outboxId());
                 assertTrue(restarted.loadPendingBrokerOutbox(10).isEmpty());
             }
+        }
+    }
+
+    @Test
+    void recoveredResultTooLargeForOneMessageIsStoredAndReported() throws Exception {
+        Path dbPath = tempDir.resolve("taskflow-large-result.db");
+        seedFinalizingJob(dbPath);
+
+        System.setProperty(PayloadLimits.MAX_RESULT_BYTES_PROPERTY, "60");
+        try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
+            restoreRecoveredJobs(db, recover(db), new RecordingOutboxOutput(false));
+
+            assertEquals("COMPLETED", db.getJobHistory().getFirst().status());
+            assertEquals(
+                    List.of("result-0", "result-1"),
+                    db.loadCompletedJobResult(JOB_ID).orElseThrow().resultPayload()
+            );
+            JobResultMessage response = assertInstanceOf(
+                    JobResultMessage.class,
+                    db.loadPendingBrokerOutbox(10).getFirst().message().message()
+            );
+            assertFalse(response.isSuccessful());
+            assertEquals(List.of(), response.getResultPayloadList());
+            assertTrue(response.getErrorMessage().contains(PayloadLimits.MAX_RESULT_BYTES_ENV));
+        } finally {
+            System.clearProperty(PayloadLimits.MAX_RESULT_BYTES_PROPERTY);
         }
     }
 

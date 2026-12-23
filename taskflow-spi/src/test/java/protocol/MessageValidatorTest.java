@@ -5,6 +5,7 @@ import objectstore.TaskFlowObjectKeys;
 import org.junit.jupiter.api.Test;
 
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -252,6 +253,23 @@ class MessageValidatorTest {
         } finally {
             System.clearProperty(PayloadLimits.MAX_RESULT_BYTES_PROPERTY);
         }
+    }
+
+    @Test
+    void countsResultsThatAreLongerThanOneJavaString() {
+        List<Object> results = Collections.nCopies(2_100, "x".repeat(1024 * 1024));
+        JobResultMessage message = new JobResultMessage(
+                "coordinator", "2026-07-04T00:00:00Z", "job-1", "TEST_TASK", true, results, List.of(), null
+        );
+
+        MessageValidationException error = assertThrows(
+                MessageValidationException.class,
+                () -> MessageValidator.validate(message)
+        );
+
+        long jsonBytes = 2_100L * (1024 * 1024 + 3) - 1
+                + "{\"resultPayload\":[],\"resultsByTaskId\":[],\"errorMessage\":\"\"}".length();
+        assertTrue(error.getMessage().endsWith(": " + jsonBytes + " bytes."), error.getMessage());
     }
 
     @Test

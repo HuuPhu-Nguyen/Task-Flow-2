@@ -1,6 +1,7 @@
 package transport.rabbitmq;
 
 import org.junit.jupiter.api.Test;
+import protocol.PayloadLimits;
 
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,26 @@ class RabbitMqTransportConfigTest {
         assertEquals("dead-letter", config.deadLetterRoutingKey());
         assertEquals(List.of(1000L, 5000L, 30000L), config.retryDelaysMillis());
         assertEquals(4, config.maxDeliveryAttempts());
+    }
+
+    @Test
+    void connectionAcceptsEveryPayloadThatTheLimitsAllow() {
+        int otherFieldsBytes = 1024 * 1024;
+        assertEquals(64 * 1024 * 1024 + otherFieldsBytes, RabbitMqTransportConfig.maxInboundMessageBytes());
+
+        for (String property : List.of(
+                PayloadLimits.MAX_RESULT_BYTES_PROPERTY,
+                PayloadLimits.MAX_JOB_PAYLOAD_BYTES_PROPERTY
+        )) {
+            try {
+                System.setProperty(property, "100000000");
+                assertEquals(100_000_000 + otherFieldsBytes, RabbitMqTransportConfig.maxInboundMessageBytes());
+                System.setProperty(property, String.valueOf(Long.MAX_VALUE));
+                assertEquals(Integer.MAX_VALUE, RabbitMqTransportConfig.maxInboundMessageBytes());
+            } finally {
+                System.clearProperty(property);
+            }
+        }
     }
 
     @Test

@@ -1,6 +1,8 @@
 package server.scheduler;
 
 import protocol.JobResultMessage;
+import protocol.MessageValidationException;
+import protocol.MessageValidator;
 import server.db.BrokerOutboxStore;
 import server.db.JobStateStore;
 import server.job.AssignmentIdentity;
@@ -70,7 +72,7 @@ final class JobCompletionService {
     void completeJob(EmbarrassinglyParallelJob<?, ?> job, boolean success, String reason) {
         Object finalPayload = job.aggregateResultPayload();
         List<Object> compatibilityResults = compatibilityResults(job, finalPayload);
-        JobResultMessage response = new JobResultMessage(
+        JobResultMessage result = new JobResultMessage(
                 "COORDINATOR",
                 clock.now().toString(),
                 job.getJobId(),
@@ -83,9 +85,40 @@ final class JobCompletionService {
 
         PendingJobCompletion completion = pendingCompletions.computeIfAbsent(
                 job.getJobId(),
-                ignored -> new PendingJobCompletion(job, response, success, reason)
+                ignored -> new PendingJobCompletion(job, result, deliverable(result), success, reason)
         );
         tryDeliverJobResult(completion, true);
+    }
+
+    /**
+     * Returns the message if the transport accepts it. Otherwise the requester gets
+     * the reason at once, instead of waiting for a message that can never be sent.
+     */
+    JobResultMessage deliverable(JobResultMessage result) {
+        try {
+            MessageValidator.validate(result);
+            return result;
+        } catch (MessageValidationException e) {
+            events.error("job_result_undeliverable", events.fields(
+                    "job_id", result.getJobId(),
+                    "success", result.isSuccessful(),
+                    "error", e.getMessage()
+            ));
+            String reason = result.isSuccessful()
+                    ? "All tasks finished, but the result cannot be sent: " + e.getMessage()
+                            + " Submit smaller jobs, or keep the results in object storage."
+                    : result.getErrorMessage()
+                            + " (The finished results cannot be sent: " + e.getMessage() + ")";
+            return new JobResultMessage(
+                    result.getNodeId(),
+                    result.getTime(),
+                    result.getJobId(),
+                    result.getTaskType(),
+                    false,
+                    List.of(),
+                    reason
+            );
+        }
     }
 
     SchedulerLoop.StageResult retryPendingJobResults(int limit) {
@@ -238,7 +271,7 @@ final class JobCompletionService {
         if (completion.success) {
             return normalizeOutboxCommit(outboxStore.commitJobCompletedAndEnqueueBrokerOutbox(
                     completion.job.getJobId(),
-                    completion.response.getResultPayload(),
+                    completion.storedPayload(),
                     outboxMessage
             ));
         }
@@ -305,7 +338,7 @@ final class JobCompletionService {
                 "job_id", job.getJobId(),
                 "requester_id", job.getRequesterNodeId(),
                 "success", completion.success,
-                "result_count", completion.response.getResultPayloadList().size(),
+                "result_count", completion.result.getResultPayloadList().size(),
                 "outbox_id", outboxRecord.outboxId(),
                 "outbox_published", published
         ));
@@ -337,7 +370,7 @@ final class JobCompletionService {
                 "job_id", job.getJobId(),
                 "requester_id", job.getRequesterNodeId(),
                 "success", completion.success,
-                "result_count", completion.response.getResultPayloadList().size()
+                "result_count", completion.result.getResultPayloadList().size()
         ));
         logFailureIfPresent(completion);
     }
@@ -353,7 +386,7 @@ final class JobCompletionService {
         JobStateStore.DurableTransitionOutcome outcome = completion.success
                 ? store.commitJobCompleted(
                         completion.job.getJobId(),
-                        completion.response.getResultPayload(),
+                        completion.storedPayload(),
                         completedAt
                 )
                 : store.commitJobFailed(
@@ -453,6 +486,8 @@ final class JobCompletionService {
 
     private static final class PendingJobCompletion {
         private final EmbarrassinglyParallelJob<?, ?> job;
+        private final JobResultMessage result;
+        /** The message for the requester: the result, or the reason why it cannot be sent. */
         private final JobResultMessage response;
         private final boolean success;
         private final String reason;
@@ -462,13 +497,24 @@ final class JobCompletionService {
         private PendingResultRetry retryDeadline;
 
         private PendingJobCompletion(EmbarrassinglyParallelJob<?, ?> job,
+                                     JobResultMessage result,
                                      JobResultMessage response,
                                      boolean success,
                                      String reason) {
             this.job = job;
+            this.result = result;
             this.response = response;
             this.success = success;
             this.reason = reason;
+        }
+
+        /**
+         * A list that cannot be sent is not copied into the job row, because it can be
+         * larger than SQLite allows. The task rows keep every result.
+         */
+        private Object storedPayload() {
+            Object payload = result.getResultPayload();
+            return response != result && payload instanceof List<?> ? null : payload;
         }
     }
 

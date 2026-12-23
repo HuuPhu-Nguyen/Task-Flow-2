@@ -231,6 +231,10 @@ invariants and their tests.
 - **A task may run for 15 minutes.** After that it is assigned again, and a late
   result is not used. See
   [how to change the limit](docs/OPERATIONS.md#change-the-settings).
+- **All results of a job must fit into one message.** By default, that is about
+  24 MiB of converted files per job. If a job has more, its user gets an error
+  instead of the files. See
+  [Large job results](docs/PAYLOAD_STORAGE.md#large-job-results).
 - **Finished jobs are deleted after 30 days.** After that, a result cannot be
   requested again, and the same job ID starts a new job. See
   [how to change it](docs/OPERATIONS.md#change-the-settings).

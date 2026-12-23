@@ -460,10 +460,12 @@ job-plus-task operation.
   semantic final payload. The SQLite outbox path performs this write atomically
   with the final outbox insert. The non-outbox path commits J1 before delivery. The
   committed task snapshots are the deterministic inputs across the T2/J1
-  boundary.
+  boundary. A result list that is too large for one message is not copied into
+  the job row; the task rows keep it.
 - **Emitted outbox messages:** the SQLite outbox path inserts one exact
-  successful `JOB_RESULT`. The non-outbox path has no durable outbox and sends the response
-  only after J1 commits.
+  successful `JOB_RESULT`, or an unsuccessful one with the reason if the result
+  is too large for one message. The non-outbox path has no durable outbox and
+  sends the response only after J1 commits.
 - **In-memory projection:** the job first enters `pendingJobCompletions` while
   durable finalization and delivery are attempted. A write failure preserves
   that active projection and suppresses delivery. After commit, successful

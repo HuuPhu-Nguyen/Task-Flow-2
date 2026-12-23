@@ -94,6 +94,7 @@ The principal transition codes are:
 | `UNKNOWN_TASK` | Result names no known task at the authoritative store boundary. |
 | `JOB_FAILED` | Job terminalization completed unsuccessfully; human `reason` provides bounded detail. |
 | `FINAL_RESULT_DELIVERY_FAILED`, `FINAL_RESULT_DELIVERY_EXHAUSTED` | Terminal state exists but requester delivery is deferred or exhausted. |
+| `FINAL_RESULT_UNDELIVERABLE` | The results of a finished job are too large for one message; the requester gets the reason instead. |
 
 Admission failures use their bounded limit enum, such as
 `MAX_ACTIVE_JOBS` or `MAX_PENDING_OUTBOX_ROWS`. Message settlement uses the

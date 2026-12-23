@@ -154,6 +154,8 @@ final class SchedulerEventLog {
                     Classification.failure(Outcome.TERMINAL_FAILURE, "JOB_FAILED");
             case "job_terminal_persistence_deferred" ->
                     Classification.failure(Outcome.DEFERRED, "STORAGE_FAILURE");
+            case "job_result_undeliverable" ->
+                    Classification.failure(Outcome.REJECTED, "FINAL_RESULT_UNDELIVERABLE");
             case "job_result_delivery_deferred" ->
                     Classification.failure(Outcome.DEFERRED, "FINAL_RESULT_DELIVERY_FAILED");
             case "job_result_delivery_abandoned" ->

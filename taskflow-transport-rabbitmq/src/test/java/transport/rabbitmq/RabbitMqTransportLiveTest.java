@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import protocol.JobResultMessage;
 import protocol.JobSubmitMessage;
 import protocol.Message;
+import protocol.PayloadLimits;
 import protocol.PongMessage;
 import protocol.TaskResultMessage;
 import transport.InboundTransportMessage;
@@ -96,6 +97,50 @@ class RabbitMqTransportLiveTest {
                 publishPeerJobResult(transport, "peer-live");
                 awaitDelivery(jobResultReceived, jobResultFailure, "peer JOB_RESULT");
                 transport.cancel(resultConsumer);
+            }
+        } finally {
+            cleanup(config, topology, "peer-live");
+        }
+    }
+
+    @Test
+    void receivesTheLargestAllowedJobResultAgainstLiveBroker() throws Exception {
+        Assumptions.assumeTrue(liveTestEnabled(),
+                "Set -D" + LIVE_TEST_PROPERTY + "=true or " + LIVE_TEST_ENV + "=true to run live RabbitMQ tests.");
+
+        String token = "it-" + UUID.randomUUID().toString().replace("-", "");
+        RabbitMqTransportConfig config = liveConfig(token);
+        RabbitMqTopology topology = new RabbitMqTopology(config);
+        int payloadBytes = (int) PayloadLimits.maxResultBytes()
+                - "{\"resultPayload\":\"\",\"resultsByTaskId\":[],\"errorMessage\":\"\"}".length();
+        JobResultMessage largest = new JobResultMessage(
+                "COORDINATOR",
+                Instant.now().toString(),
+                "job-" + token,
+                "TEXT_ANALYSIS",
+                true,
+                "x".repeat(payloadBytes),
+                List.of()
+        );
+
+        try {
+            cleanup(config, topology, "peer-live");
+            try (RabbitMqTransport transport = new RabbitMqTransport(config)) {
+                transport.declareTopology();
+                CountDownLatch received = new CountDownLatch(1);
+                AtomicReference<Throwable> failure = new AtomicReference<>();
+                transport.subscribePeer(TransportRoute.JOB_RESULT, "peer-live", delivery -> {
+                    // No assertEquals: a failure would print both texts of 64 MiB.
+                    assertDelivery(received, failure, () -> assertTrue(largest.getResultPayload().equals(
+                            assertMessage(JobResultMessage.class, delivery).getResultPayload()
+                    )));
+                });
+                assertTrue(transport.publishToPeer(
+                        TransportRoute.JOB_RESULT,
+                        "peer-live",
+                        new OutboundTransportMessage(TransportRoute.JOB_RESULT, "COORDINATOR", largest)
+                ));
+                awaitDelivery(received, failure, "largest JOB_RESULT");
             }
         } finally {
             cleanup(config, topology, "peer-live");

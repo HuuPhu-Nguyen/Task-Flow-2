@@ -5,11 +5,15 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import protocol.AdmissionRejection;
 import protocol.JobResultMessage;
 import protocol.JobResultRequestMessage;
 import protocol.JobSubmitMessage;
+import protocol.MessageValidator;
+import protocol.PayloadLimits;
 import protocol.RequesterIdentity;
 import protocol.RequesterTokens;
 import protocol.ProtocolVersions;
@@ -424,6 +428,87 @@ class TaskSchedulerPersistenceTest {
             schedulerThread.interrupt();
             schedulerThread.join(2_000);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "SEMANTIC_RESULT"})
+    void resultTooLargeForOneMessageCompletesTheJobAndTheRequesterGetsTheReason(String parameter)
+            throws Exception {
+        String largeResult = "x".repeat(600);
+        BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
+        OutboxRecordingJobStateStore store = new OutboxRecordingJobStateStore();
+        OutboxCapturingOutput output = new OutboxCapturingOutput(true);
+        TaskScheduler scheduler = new TaskScheduler(
+                mailbox, registryWithPeer("peer-1"), store, output, SchedulerConfig.defaults());
+        Thread schedulerThread = new Thread(scheduler, "scheduler-large-result-test");
+        System.setProperty(PayloadLimits.MAX_RESULT_BYTES_PROPERTY, "1000");
+        schedulerThread.start();
+
+        try {
+            mailbox.put(new MessageEnvelope(
+                    testJob("job-large-result", List.of("payload"), parameter), "requester-1"));
+            TaskAssignMessage assignment = output.awaitTaskAssignmentOutbox();
+            assertNotNull(assignment);
+            mailbox.put(new MessageEnvelope(successResult(assignment, largeResult), "peer-1"));
+
+            assertTrue(store.awaitJobCompleted());
+            assertTrue(awaitActiveJobs(scheduler, 0));
+            assertEquals("markJobCompleted:job-large-result", store.events().getLast());
+            // The task rows already keep a plain list of results, but not a plugin's own final result.
+            assertEquals(
+                    parameter.isEmpty() ? null : Map.of("resultCount", 1, "joined", largeResult),
+                    store.lastCompletedResultPayload()
+            );
+            JobResultMessage response =
+                    (JobResultMessage) store.allOutboxRecords().getLast().message().message();
+            assertUndeliverable(response, "All tasks finished, but the result cannot be sent: ");
+        } finally {
+            System.clearProperty(PayloadLimits.MAX_RESULT_BYTES_PROPERTY);
+            schedulerThread.interrupt();
+            schedulerThread.join(2_000);
+        }
+    }
+
+    @Test
+    void failedJobKeepsItsReasonWhenItsPartialResultsAreTooLarge() throws Exception {
+        BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
+        OutboxRecordingJobStateStore store = new OutboxRecordingJobStateStore();
+        OutboxCapturingOutput output = new OutboxCapturingOutput(true);
+        TaskScheduler scheduler = new TaskScheduler(
+                mailbox, registryWithPeer("peer-1"), store, output,
+                SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_MAX_TASK_RETRIES", "1")));
+        Thread schedulerThread = new Thread(scheduler, "scheduler-large-partial-result-test");
+        System.setProperty(PayloadLimits.MAX_RESULT_BYTES_PROPERTY, "1000");
+        schedulerThread.start();
+
+        try {
+            mailbox.put(new MessageEnvelope(testJob("job-large-partial", List.of("a", "b")), "requester-1"));
+            TaskAssignMessage finished = output.awaitTaskAssignmentOutbox();
+            assertNotNull(finished);
+            mailbox.put(new MessageEnvelope(successResult(finished, "x".repeat(600)), "peer-1"));
+            TaskAssignMessage failing = output.awaitTaskAssignmentOutbox();
+            assertNotNull(failing);
+            mailbox.put(new MessageEnvelope(failedResult(failing, "processor failed"), "peer-1"));
+
+            assertTrue(store.awaitJobFailed());
+            assertTrue(awaitActiveJobs(scheduler, 0));
+            JobResultMessage response =
+                    (JobResultMessage) store.allOutboxRecords().getLast().message().message();
+            assertUndeliverable(response, "reached max retries.");
+        } finally {
+            System.clearProperty(PayloadLimits.MAX_RESULT_BYTES_PROPERTY);
+            schedulerThread.interrupt();
+            schedulerThread.join(2_000);
+        }
+    }
+
+    private static void assertUndeliverable(JobResultMessage response, String reason) {
+        MessageValidator.validate(response);
+        assertFalse(response.isSuccessful());
+        assertEquals(List.of(), response.getResultPayloadList());
+        assertTrue(response.getErrorMessage().contains(reason), response.getErrorMessage());
+        assertTrue(response.getErrorMessage().contains(PayloadLimits.MAX_RESULT_BYTES_ENV),
+                response.getErrorMessage());
     }
 
     @Test
@@ -1556,6 +1641,44 @@ class TaskSchedulerPersistenceTest {
             assertEquals(List.of("result-alpha", "result-beta"), result.getResultsByTaskId());
             assertEquals(List.of("loadCompletedJobResult:job-completed-result"), store.events());
         } finally {
+            schedulerThread.interrupt();
+            schedulerThread.join(2_000);
+        }
+    }
+
+    @Test
+    void storedResultTooLargeForOneMessageIsAnsweredWithTheReason() throws Exception {
+        BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
+        RecordingJobStateStore store = new RecordingJobStateStore();
+        store.setCompletedResult(new JobStateStore.CompletedJobResultState(
+                "job-large-stored",
+                "TEST_TASK",
+                RequesterTokens.hashToken("requester-token"),
+                "",
+                List.of("x".repeat(600))
+        ));
+        TaskCapturingOutput output = new TaskCapturingOutput();
+        TaskScheduler scheduler = new TaskScheduler(
+                mailbox, new InMemoryPeerRegistry(), store, output, SchedulerConfig.defaults());
+        Thread schedulerThread = new Thread(scheduler, "scheduler-large-stored-result-test");
+        System.setProperty(PayloadLimits.MAX_RESULT_BYTES_PROPERTY, "1000");
+        schedulerThread.start();
+
+        try {
+            mailbox.put(new MessageEnvelope(
+                    new JobResultRequestMessage(
+                            "requester-1",
+                            "2026-06-25T00:00:00Z",
+                            "job-large-stored",
+                            "requester-token"
+                    ),
+                    "requester-1"
+            ));
+
+            assertTrue(output.awaitResult());
+            assertUndeliverable(output.result(), "All tasks finished, but the result cannot be sent: ");
+        } finally {
+            System.clearProperty(PayloadLimits.MAX_RESULT_BYTES_PROPERTY);
             schedulerThread.interrupt();
             schedulerThread.join(2_000);
         }

@@ -136,8 +136,8 @@ This is separate from:
   reference/content bound;
 - `TASKFLOW_MAX_JOB_PAYLOAD_BYTES`, default `67108864`, the inclusive exact
   UTF-8 JSON envelope bound; and
-- `TASKFLOW_MAX_RESULT_BYTES`, default `67108864`, the inclusive per-result
-  bound.
+- `TASKFLOW_MAX_RESULT_BYTES`, default `67108864`, the inclusive bound of one
+  task result, and of all results of one job in its final message.
 
 An object-backed conversion input serializes as:
 
@@ -168,6 +168,26 @@ The removed form used `payloadReference` with `storageType`, `location`,
 `sizeBytes`, and `sha256`. Shared validation rejects that metadata. Conversion
 participants using the old and new referenced-media shapes are not compatible
 and must be upgraded together.
+
+## Large Job Results
+
+The requester gets all results of a job in one `JOB_RESULT` message. For
+compatibility, a result list is in it twice, as `resultPayload` and as
+`resultsByTaskId`, and Base64 makes each file a third larger. With the default
+limit, the converted files of one job can therefore have about 24 MiB together.
+
+If the results do not fit, the job still becomes `COMPLETED`, and SQLite keeps
+every task's result. The requester immediately gets an unsuccessful `JOB_RESULT`
+whose `errorMessage` names the limit and the size. TaskFlow does not split the
+results into several messages. There are three ways to get the files:
+
+- Submit smaller jobs.
+- Use object storage and set `TASKFLOW_MAX_INLINE_PAYLOAD_BYTES=0` for every
+  program. The message then holds only references to the files.
+- Raise `TASKFLOW_MAX_RESULT_BYTES` to the same value for every program, but keep
+  it below the broker's own `max_message_size`, which is 134217728 bytes
+  (128 MiB) by default in RabbitMQ 3.13. The broker refuses a larger message each
+  time, and the requester is not told.
 
 ## Ownership, Failure, and Integrity
 

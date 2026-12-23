@@ -178,6 +178,9 @@ Implement `client.ClientJobPlugin`:
 - `saveResults(List<Object>, Path)` remains the compatibility file-save method
   for plugins whose final payload is still an ordered result list.
 
+All results of a job must fit into one message. Otherwise the requester gets an
+error instead of a result; see [Large Job Results](PAYLOAD_STORAGE.md#large-job-results).
+
 Register the provider in:
 
 ```text

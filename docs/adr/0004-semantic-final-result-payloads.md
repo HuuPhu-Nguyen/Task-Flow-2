@@ -47,6 +47,9 @@ order.
   effects.
 - Existing list/file-result plugins remain compatible through the default
   `handleResult(...)` implementation.
+- All results of a job travel in one message, a list even twice. If they are too
+  large for it, the job completes, but the requester gets
+  [the reason instead](../PAYLOAD_STORAGE.md#large-job-results).
 
 ## Evidence
 

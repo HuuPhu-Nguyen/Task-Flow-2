@@ -109,6 +109,11 @@ processor; a text file uses 1 unit, a picture 2, and a video 8. If a computer ha
 too little memory, set `TASKFLOW_EXECUTOR_TOTAL_CAPACITY_UNITS` to a lower number
 there.
 
+All results of a job travel in one message. With the default settings, they can
+be about 24 MiB of converted files. If a job has more, its user gets an error
+instead of the files.
+[Large Job Results](PAYLOAD_STORAGE.md#large-job-results) shows what to do.
+
 The coordinator deletes finished jobs and its outgoing messages from
 `taskflow.db` after 30 days. A deleted job's result cannot be requested again,
 and the same job ID then starts a new job. `TASKFLOW_HISTORY_RETENTION_MS`

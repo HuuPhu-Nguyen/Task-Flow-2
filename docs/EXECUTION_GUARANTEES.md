@@ -469,6 +469,8 @@ nodes may enable the requester role, executor role, or both.
   J1 aggregates only the ordered committed task results and atomically stores
   `COMPLETED`, the semantic final payload, and (for RabbitMQ) one exact outbox
   envelope. Crash or duplicate invocation replays this protocol from SQLite.
+  If the result is too large for one message, the envelope holds the reason
+  instead, and a result list is not copied from the task rows into the job row.
 - Non-outbox J1/J2 commits before final-result delivery. A terminal write
   failure retains the pending active job and suppresses delivery; after commit,
   bounded delivery exhaustion removes only the already-terminal projection.
@@ -567,6 +569,10 @@ edges, stale/duplicate/ignored distinctions, retry exhaustion, and exact event
 - A job is **failed** when any task reaches terminal `FAILED`.
 - On job failure, non-terminal remaining tasks and the job terminal edge commit
   atomically before their in-memory failure/capacity projection.
+- All results of a job are delivered in one message. If they exceed
+  `TASKFLOW_MAX_RESULT_BYTES`, the job stays **successful** and SQLite keeps the
+  results, but the requester gets an unsuccessful `JOB_RESULT` with the reason.
+  See [Large Job Results](PAYLOAD_STORAGE.md#large-job-results).
 - For non-outbox outputs, final `JOB_RESULT` delivery is retried when the requester cannot be reached or the output transport reports failure.
 - Non-outbox final result delivery is bounded by `jobResultMaxDeliveryAttempts` / `TASKFLOW_JOB_RESULT_MAX_DELIVERY_ATTEMPTS`.
 - If non-outbox final result delivery is exhausted, the scheduler removes the already-terminal job from active memory and logs `job_result_delivery_abandoned`; it does not rewrite a completed job as failed.

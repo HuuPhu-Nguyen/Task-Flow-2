@@ -139,6 +139,7 @@ public class RabbitMqTransport implements BrokerTransport {
         factory.setUsername(config.username());
         factory.setPassword(config.password());
         factory.setVirtualHost(config.virtualHost());
+        factory.setMaxInboundMessageBodySize(RabbitMqTransportConfig.maxInboundMessageBytes());
         factory.setAutomaticRecoveryEnabled(true);
         factory.setTopologyRecoveryEnabled(true);
         factory.setConnectionTimeout(recoveryPolicy.connectionTimeoutMillis());

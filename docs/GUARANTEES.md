@@ -180,6 +180,9 @@ and the [100,000-task correctness-chaos report](reports/correctness-chaos.md).
   recording the row as published.
 - A confirmed publish establishes broker acceptance, not consumer processing
   and not exactly-once delivery.
+- All results of a job travel in one message. Results above
+  `TASKFLOW_MAX_RESULT_BYTES` are not delivered: they stay in SQLite, and the
+  requester gets the reason. See [Large Job Results](PAYLOAD_STORAGE.md#large-job-results).
 - Participant-originated `TASK_RESULT` messages are not stored in the
   coordinator outbox. When result publication fails, assignment redelivery or
   lease-based reassignment may cause another execution.

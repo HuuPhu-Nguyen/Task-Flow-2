@@ -4,6 +4,11 @@ import com.google.gson.Gson;
 import objectstore.ObjectReference;
 import objectstore.TaskFlowObjectKeys;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.UncheckedIOException;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -489,10 +494,35 @@ public final class MessageValidator {
     }
 
     private static void validateJsonBytes(Object value, long maxBytes, String fieldName, String envName) {
-        long bytes = GSON.toJson(value).getBytes(StandardCharsets.UTF_8).length;
+        long bytes = jsonBytes(value);
         if (bytes > maxBytes) {
             throw new MessageValidationException(fieldName + " exceeds " + envName
                     + " (" + maxBytes + " bytes): " + bytes + " bytes.");
+        }
+    }
+
+    /** Counts without building the JSON text, because the value may be far above its limit. */
+    private static long jsonBytes(Object value) {
+        ByteCounter counter = new ByteCounter();
+        try (Writer writer = new OutputStreamWriter(counter, StandardCharsets.UTF_8)) {
+            GSON.toJson(value, writer);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return counter.bytes;
+    }
+
+    private static final class ByteCounter extends OutputStream {
+        private long bytes;
+
+        @Override
+        public void write(int value) {
+            bytes++;
+        }
+
+        @Override
+        public void write(byte[] buffer, int offset, int length) {
+            bytes += length;
         }
     }
 
