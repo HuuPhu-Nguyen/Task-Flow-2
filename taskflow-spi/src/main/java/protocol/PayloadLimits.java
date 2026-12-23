@@ -39,6 +39,18 @@ public final class PayloadLimits {
     private PayloadLimits() {
     }
 
+    /**
+     * Reads every limit once. The limits are otherwise read with each message,
+     * where a wrong value would refuse all work of a running program.
+     */
+    public static void requireValidSettings() {
+        maxInputBytes();
+        maxTasksPerJob();
+        maxJobPayloadBytes();
+        maxResultBytes();
+        maxInlinePayloadBytes();
+    }
+
     public static long maxInputBytes() {
         return positiveLong(MAX_INPUT_BYTES_PROPERTY, MAX_INPUT_BYTES_ENV, DEFAULT_MAX_INPUT_BYTES);
     }
@@ -240,7 +252,7 @@ public final class PayloadLimits {
         if (configured == null) {
             return defaultValue;
         }
-        long parsed = Long.parseLong(configured);
+        long parsed = NumericSettings.parseLong(envName, configured);
         if (parsed <= 0) {
             throw new IllegalArgumentException(envName + " must be positive.");
         }
@@ -252,7 +264,7 @@ public final class PayloadLimits {
         if (configured == null) {
             return defaultValue;
         }
-        int parsed = Integer.parseInt(configured);
+        int parsed = NumericSettings.parseInt(envName, configured);
         if (parsed <= 0) {
             throw new IllegalArgumentException(envName + " must be positive.");
         }
@@ -264,7 +276,7 @@ public final class PayloadLimits {
         if (configured == null) {
             return defaultValue;
         }
-        long parsed = Long.parseLong(configured);
+        long parsed = NumericSettings.parseLong(envName, configured);
         if (parsed < 0) {
             throw new IllegalArgumentException(envName + " must not be negative.");
         }

@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import protocol.Message;
 import protocol.MessageValidator;
+import protocol.PayloadLimits;
 import protocol.PeerIdentity;
 import protocol.PeerDisconnectedMessage;
 import protocol.PongMessage;
@@ -56,23 +57,39 @@ public class RabbitMqTaskCoordinatorServer {
 
     private static final long HEARTBEAT_TIMEOUT_MILLIS = 90_000;
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) throws InterruptedException {
+        AtomicReference<Runnable> shutdownAction = new AtomicReference<>(() -> {
+        });
+        Runtime.getRuntime().addShutdownHook(
+                new Thread(() -> shutdownAction.get().run(), "rabbitmq-coordinator-shutdown")
+        );
+        try {
+            start(shutdownAction);
+        } catch (Throwable failure) {
+            // The status page and the RabbitMQ threads would otherwise keep the
+            // program open without a scheduler.
+            throw abortStartup(shutdownAction.get(), failure);
+        }
+        Thread.currentThread().join();
+    }
+
+    private static void start(AtomicReference<Runnable> shutdownAction) throws Exception {
+        // These settings can stop the start, so they are read before anything runs.
         MetricsEndpointConfig metricsConfig = MetricsEndpointConfig.fromRuntime();
         RabbitMqTransportConfig transportConfig = RabbitMqTransportConfig.fromEnvironment();
         RabbitMqRecoveryPolicy recoveryPolicy = RabbitMqRecoveryPolicy.fromEnvironment();
+        SchedulerConfig schedulerConfig = SchedulerConfig.fromRuntime();
+        PayloadLimits.requireValidSettings();
+
         RabbitMqTransportConnector startupConnector =
                 new RabbitMqTransportConnector(transportConfig, recoveryPolicy);
         CoordinatorHealth coordinatorHealth = new CoordinatorHealth();
         CoordinatorOperationsEndpoint operationsEndpoint =
                 new CoordinatorOperationsEndpoint(metricsConfig, coordinatorHealth);
-        AtomicReference<Runnable> shutdownAction =
-                new AtomicReference<>(() -> {
-                    operationsEndpoint.close();
-                    startupConnector.close();
-                });
-        Runtime.getRuntime().addShutdownHook(
-                new Thread(() -> shutdownAction.get().run(), "rabbitmq-coordinator-shutdown")
-        );
+        shutdownAction.set(() -> {
+            operationsEndpoint.close();
+            startupConnector.close();
+        });
         operationsEndpoint.start();
 
         LOGGER.info(
@@ -87,26 +104,20 @@ public class RabbitMqTaskCoordinatorServer {
         RabbitMqTransport transport = startupConnector.connect();
         transport.declareTopology();
 
-        SchedulerConfig schedulerConfig = SchedulerConfig.fromRuntime();
         TaskFlowClock clock = SystemTaskFlowClock.INSTANCE;
         AssignmentIdGenerator assignmentIdGenerator = UuidAssignmentIdGenerator.INSTANCE;
         BlockingQueue<MessageEnvelope> inboundMailbox = SchedulerMailbox.create(schedulerConfig);
         SchedulerMailbox.BrokerIngress brokerIngress = SchedulerMailbox.brokerIngress(inboundMailbox);
 
         long recoveryStartedAt = clock.nowEpochMillis();
-        RecoveredDatabase recovered;
-        try {
-            recovered = openRecoveredDatabase(
-                    DatabaseManager::new,
-                    database -> CoordinatorStartupRecovery.recoverPersistedJobs(
-                            database,
-                            clock,
-                            assignmentIdGenerator
-                    )
-            );
-        } catch (RuntimeException failure) {
-            throw abortStartup(shutdownAction.get(), failure);
-        }
+        RecoveredDatabase recovered = openRecoveredDatabase(
+                DatabaseManager::new,
+                database -> CoordinatorStartupRecovery.recoverPersistedJobs(
+                        database,
+                        clock,
+                        assignmentIdGenerator
+                )
+        );
         DatabaseManager db = recovered.database();
         CoordinatorStartupRecovery.RecoveryResult recovery = recovered.recovery();
         long recoveryDurationMillis = Math.max(0L, clock.nowEpochMillis() - recoveryStartedAt);
@@ -211,7 +222,6 @@ public class RabbitMqTaskCoordinatorServer {
         }
         outboxReplayer.start();
         LOGGER.info("event=coordinator_started transport=rabbitmq");
-        Thread.currentThread().join();
     }
 
     record RecoveredDatabase(DatabaseManager database,
@@ -251,8 +261,10 @@ public class RabbitMqTaskCoordinatorServer {
 
     /** Releases the resources startup owns so far and keeps the original cause. */
     static IllegalStateException abortStartup(Runnable shutdownAction, Throwable cause) {
+        String reason = RabbitMqTransportConnector.withReason(cause).toString();
+        LOGGER.error("event=coordinator_startup_failed error={}", reason);
         IllegalStateException failure = new IllegalStateException(
-                "Coordinator startup stopped before the scheduler was created.",
+                "The coordinator could not start: " + reason,
                 cause
         );
         try {

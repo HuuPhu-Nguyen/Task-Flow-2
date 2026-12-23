@@ -1,5 +1,7 @@
 package peer.engine;
 
+import protocol.NumericSettings;
+
 import java.util.Map;
 
 public record AssignmentCacheConfig(int maxEntries, long ttlMillis) {
@@ -35,11 +37,11 @@ public record AssignmentCacheConfig(int maxEntries, long ttlMillis) {
 
     private static int intValue(Map<String, String> environment, String name, int fallback) {
         String value = environment.get(name);
-        return value == null || value.isBlank() ? fallback : Integer.parseInt(value.trim());
+        return value == null || value.isBlank() ? fallback : NumericSettings.parseInt(name, value.trim());
     }
 
     private static long longValue(Map<String, String> environment, String name, long fallback) {
         String value = environment.get(name);
-        return value == null || value.isBlank() ? fallback : Long.parseLong(value.trim());
+        return value == null || value.isBlank() ? fallback : NumericSettings.parseLong(name, value.trim());
     }
 }

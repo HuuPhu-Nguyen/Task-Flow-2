@@ -14,6 +14,7 @@ import protocol.JobResultMessage;
 import protocol.JobIds;
 import protocol.JobSubmitMessage;
 import protocol.Message;
+import protocol.PayloadLimits;
 import protocol.PeerIdentity;
 import protocol.RequesterIdentity;
 import protocol.RequesterTokens;
@@ -61,6 +62,22 @@ public class RabbitMqPeerNode {
             return;
         }
 
+        AtomicReference<Runnable> shutdownAction = new AtomicReference<>(() -> {
+        });
+        Runtime.getRuntime().addShutdownHook(
+                new Thread(() -> shutdownAction.get().run(), "rabbitmq-peer-shutdown")
+        );
+        try {
+            run(args, shutdownAction);
+        } finally {
+            // Reached after a submission and after every failure. The RabbitMQ
+            // threads would otherwise keep the program open without work.
+            shutdownAction.get().run();
+        }
+    }
+
+    private static void run(String[] args, AtomicReference<Runnable> shutdownAction) throws Exception {
+        PayloadLimits.requireValidSettings();
         String nodeId = resolveNodeId();
         PeerExecutionEngine engine = new PeerExecutionEngine(nodeId);
         ExecutorCapacityConfig executorCapacity = engine.capacityConfig();
@@ -71,11 +88,7 @@ public class RabbitMqPeerNode {
         RabbitMqRecoveryPolicy recoveryPolicy = RabbitMqRecoveryPolicy.fromEnvironment();
         RabbitMqTransportConnector startupConnector =
                 new RabbitMqTransportConnector(transportConfig, recoveryPolicy);
-        AtomicReference<Runnable> shutdownAction =
-                new AtomicReference<>(startupConnector::close);
-        Runtime.getRuntime().addShutdownHook(
-                new Thread(() -> shutdownAction.get().run(), "rabbitmq-peer-shutdown")
-        );
+        shutdownAction.set(startupConnector::close);
         LOGGER.info(
                 "event=peer_broker_startup_waiting peer_id={} host={} port={} "
                         + "connection_timeout_ms={} recovery_initial_delay_ms={} recovery_max_delay_ms={}",
@@ -139,11 +152,7 @@ public class RabbitMqPeerNode {
             LOGGER.info("event=peer_client_plugins_registered task_types={}", clientPlugins.keySet());
 
             String jobId = submitJob(nodeId, transport, args, clientPlugins);
-            try {
-                waitForJobResult(jobId, jobResults, clientPlugins);
-            } finally {
-                peerShutdown.run();
-            }
+            waitForJobResult(jobId, jobResults, clientPlugins);
             return;
         }
 

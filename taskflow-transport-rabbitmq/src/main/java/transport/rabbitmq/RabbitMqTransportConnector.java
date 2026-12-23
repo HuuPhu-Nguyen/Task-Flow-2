@@ -1,7 +1,9 @@
 package transport.rabbitmq;
 
+import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.PossibleAuthenticationFailureException;
 import com.rabbitmq.client.ProtocolVersionMismatchException;
+import com.rabbitmq.client.ShutdownSignalException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -119,7 +121,7 @@ public final class RabbitMqTransportConnector implements AutoCloseable {
                             config.host(),
                             config.port(),
                             e.getClass().getSimpleName(),
-                            e.getMessage()
+                            withReason(e).getMessage()
                     );
                     throw e;
                 }
@@ -142,7 +144,7 @@ public final class RabbitMqTransportConnector implements AutoCloseable {
                         config.host(),
                         config.port(),
                         e.getClass().getSimpleName(),
-                        e.getMessage()
+                        withReason(e).getMessage()
                 );
                 try {
                     delay.sleep(retryDelayMillis);
@@ -220,7 +222,8 @@ public final class RabbitMqTransportConnector implements AutoCloseable {
             if (cause instanceof InterruptedException
                     || cause instanceof PossibleAuthenticationFailureException
                     || cause instanceof ProtocolVersionMismatchException
-                    || cause instanceof IllegalArgumentException) {
+                    || cause instanceof IllegalArgumentException
+                    || isConnectionNotAllowed(cause)) {
                 return false;
             }
             if (cause instanceof IOException || cause instanceof TimeoutException) {
@@ -228,6 +231,22 @@ public final class RabbitMqTransportConnector implements AutoCloseable {
             }
         }
         return transientTransportFailure;
+    }
+
+    /** For example, the virtual host does not exist, or the user may not use it. */
+    private static boolean isConnectionNotAllowed(Throwable cause) {
+        return cause instanceof ShutdownSignalException shutdown
+                && shutdown.getReason() instanceof AMQP.Connection.Close close
+                && close.getReplyCode() == AMQP.NOT_ALLOWED;
+    }
+
+    /** The RabbitMQ client often throws an exception without a text. Its cause has the reason. */
+    public static Throwable withReason(Throwable error) {
+        Throwable cause = error;
+        while (cause.getMessage() == null && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return cause;
     }
 
     private void markStopped() {

@@ -134,6 +134,34 @@ class SchedulerConfigTest {
     }
 
     @Test
+    void namesTheSettingThatIsNotANumber() throws Exception {
+        Path configPath = tempDir.resolve("taskflow.yml");
+        Files.writeString(configPath, """
+                scheduler:
+                  taskMaxRuntimeMs: soon
+                """);
+
+        assertEquals(
+                "TASKFLOW_MAX_TASK_RETRIES must be a valid whole number, but it is \"abc\".",
+                assertThrows(IllegalArgumentException.class,
+                        () -> SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_MAX_TASK_RETRIES", "abc"))
+                ).getMessage()
+        );
+        assertEquals(
+                "TASKFLOW_SCORE_LOAD_WEIGHT must be a valid number, but it is \"high\".",
+                assertThrows(IllegalArgumentException.class,
+                        () -> SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_SCORE_LOAD_WEIGHT", "high"))
+                ).getMessage()
+        );
+        assertEquals(
+                "taskMaxRuntimeMs must be a valid whole number, but it is \"soon\".",
+                assertThrows(IllegalArgumentException.class,
+                        () -> SchedulerConfig.fromFile(configPath)
+                ).getMessage()
+        );
+    }
+
+    @Test
     void readsYamlConfigFile() throws Exception {
         Path configPath = tempDir.resolve("taskflow.yml");
         Files.writeString(configPath, """

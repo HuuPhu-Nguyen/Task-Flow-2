@@ -328,6 +328,9 @@ RabbitMQ publish, acknowledgement, and DLQ routing:
   identify a process whose initial broker connection has not completed. The
   coordinator listener reports `503/STARTING` for both health routes until its
   scheduler loop is activated.
+- `coordinator_startup_failed` records the reason when the coordinator cannot
+  start, for example an invalid setting or a refused RabbitMQ login. It then
+  closes what it opened and exits with code 1.
 - `rabbitmq_initial_connection_retry_scheduled` records each failed initial
   attempt, elapsed time, next delay, endpoint, and exception type.
   `rabbitmq_initial_connection_ready` records the attempt count and elapsed

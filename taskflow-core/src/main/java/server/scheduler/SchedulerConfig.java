@@ -3,6 +3,7 @@ package server.scheduler;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import protocol.NumericSettings;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -381,13 +382,13 @@ public record SchedulerConfig(
                                 String envKey,
                                 int fallback) {
         if (hasValue(env, envKey)) {
-            return Integer.parseInt(env.get(envKey));
+            return NumericSettings.parseInt(envKey, env.get(envKey));
         }
         Object value = yaml.get(yamlKey);
         if (value instanceof Number number) {
             return number.intValue();
         }
-        return value == null ? fallback : Integer.parseInt(String.valueOf(value));
+        return value == null ? fallback : NumericSettings.parseInt(yamlKey, String.valueOf(value));
     }
 
     private static long longValue(Map<String, Object> yaml,
@@ -396,13 +397,13 @@ public record SchedulerConfig(
                                   String envKey,
                                   long fallback) {
         if (hasValue(env, envKey)) {
-            return Long.parseLong(env.get(envKey));
+            return NumericSettings.parseLong(envKey, env.get(envKey));
         }
         Object value = yaml.get(yamlKey);
         if (value instanceof Number number) {
             return number.longValue();
         }
-        return value == null ? fallback : Long.parseLong(String.valueOf(value));
+        return value == null ? fallback : NumericSettings.parseLong(yamlKey, String.valueOf(value));
     }
 
     private static double doubleValue(Map<String, Object> yaml,
@@ -411,13 +412,13 @@ public record SchedulerConfig(
                                       String envKey,
                                       double fallback) {
         if (hasValue(env, envKey)) {
-            return Double.parseDouble(env.get(envKey));
+            return NumericSettings.parseDouble(envKey, env.get(envKey));
         }
         Object value = yaml.get(yamlKey);
         if (value instanceof Number number) {
             return number.doubleValue();
         }
-        return value == null ? fallback : Double.parseDouble(String.valueOf(value));
+        return value == null ? fallback : NumericSettings.parseDouble(yamlKey, String.valueOf(value));
     }
 
     private static boolean hasValue(Map<String, String> env, String key) {

@@ -1,5 +1,7 @@
 package transport.rabbitmq;
 
+import protocol.NumericSettings;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -196,12 +198,12 @@ public record RabbitMqTransportConfig(
 
     private static int intValue(Map<String, String> env, String key, int fallback) {
         String value = env.get(key);
-        return value == null || value.isBlank() ? fallback : Integer.parseInt(value);
+        return value == null || value.isBlank() ? fallback : NumericSettings.parseInt(key, value);
     }
 
     private static long longValue(Map<String, String> env, String key, long fallback) {
         String value = env.get(key);
-        return value == null || value.isBlank() ? fallback : Long.parseLong(value);
+        return value == null || value.isBlank() ? fallback : NumericSettings.parseLong(key, value);
     }
 
     private static List<Long> retryDelays(Map<String, String> env,

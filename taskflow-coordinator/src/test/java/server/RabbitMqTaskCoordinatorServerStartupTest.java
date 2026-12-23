@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import server.db.DatabaseManager;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.List;
@@ -15,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RabbitMqTaskCoordinatorServerStartupTest {
     @TempDir
@@ -95,7 +97,7 @@ class RabbitMqTaskCoordinatorServerStartupTest {
     @Test
     void startupAbortRunsExistingShutdownActionExactlyOnce() {
         AtomicInteger shutdowns = new AtomicInteger();
-        IllegalStateException cause = new IllegalStateException("injected startup failure");
+        IOException cause = new IOException(null, new IllegalStateException("injected startup failure"));
 
         IllegalStateException aborted = RabbitMqTaskCoordinatorServer.abortStartup(
                 shutdowns::incrementAndGet,
@@ -104,6 +106,7 @@ class RabbitMqTaskCoordinatorServerStartupTest {
 
         assertEquals(1, shutdowns.get());
         assertSame(cause, aborted.getCause());
+        assertTrue(aborted.getMessage().contains("injected startup failure"));
     }
 
     @Test

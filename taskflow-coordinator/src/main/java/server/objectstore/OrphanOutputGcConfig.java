@@ -1,6 +1,7 @@
 package server.objectstore;
 
 import objectstore.ObjectStore;
+import protocol.NumericSettings;
 
 import java.time.Duration;
 import java.util.Map;
@@ -131,7 +132,9 @@ public record OrphanOutputGcConfig(
             int fallback
     ) {
         String value = configuredValue(environment, properties, environmentName, propertyName);
-        return value == null ? fallback : Integer.parseInt(value);
+        return value == null
+                ? fallback
+                : NumericSettings.parseInt(propertyName + "/" + environmentName, value);
     }
 
     private static long longValue(
@@ -142,7 +145,9 @@ public record OrphanOutputGcConfig(
             long fallback
     ) {
         String value = configuredValue(environment, properties, environmentName, propertyName);
-        return value == null ? fallback : Long.parseLong(value);
+        return value == null
+                ? fallback
+                : NumericSettings.parseLong(propertyName + "/" + environmentName, value);
     }
 
     private static String configuredValue(

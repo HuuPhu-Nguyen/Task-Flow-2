@@ -1,8 +1,10 @@
 package transport.rabbitmq;
 
+import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.AuthenticationFailureException;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Connection;
+import com.rabbitmq.client.ShutdownSignalException;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -92,6 +94,28 @@ class RabbitMqTransportConnectorTest {
         ));
         assertFalse(RabbitMqTransportConnector.isRetryable(
                 new IOException("outer", new IllegalArgumentException("invalid config"))
+        ));
+    }
+
+    @Test
+    void connectionThatTheBrokerDoesNotAllowIsNotRetriedAndKeepsItsReason() {
+        IOException notAllowed = closedByBroker(AMQP.NOT_ALLOWED, "NOT_ALLOWED - vhost typo not found");
+
+        assertFalse(RabbitMqTransportConnector.isRetryable(notAllowed));
+        assertTrue(RabbitMqTransportConnector.withReason(notAllowed).getMessage()
+                .contains("vhost typo not found"));
+        assertTrue(RabbitMqTransportConnector.isRetryable(
+                closedByBroker(AMQP.CONNECTION_FORCED, "CONNECTION_FORCED - broker forced connection closure")
+        ));
+    }
+
+    /** The RabbitMQ client wraps the broker's answer in an exception without a text. */
+    private static IOException closedByBroker(int replyCode, String replyText) {
+        return new IOException(null, new ShutdownSignalException(
+                true,
+                false,
+                new AMQP.Connection.Close.Builder().replyCode(replyCode).replyText(replyText).build(),
+                null
         ));
     }
 

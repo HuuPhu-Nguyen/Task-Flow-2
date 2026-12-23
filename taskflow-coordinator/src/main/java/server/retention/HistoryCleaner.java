@@ -2,6 +2,7 @@ package server.retention;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import protocol.NumericSettings;
 import server.db.HistoryRetentionStore;
 import server.db.HistoryRetentionStore.DeletionOutcome;
 import server.db.HistoryRetentionStore.DeletionResult;
@@ -73,7 +74,10 @@ public final class HistoryCleaner implements AutoCloseable {
         if (value == null || value.isBlank()) {
             return DEFAULT_RETENTION_MILLIS;
         }
-        long millis = Long.parseLong(value.trim());
+        long millis = NumericSettings.parseLong(
+                RETENTION_PROPERTY + "/" + RETENTION_ENV,
+                value.trim()
+        );
         return millis == KEEP_EVERYTHING ? KEEP_EVERYTHING : requireRetention(millis);
     }
 

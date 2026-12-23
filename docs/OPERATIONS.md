@@ -56,6 +56,9 @@ it cannot open or read that file, it logs `database_unavailable` or
 `database_disabled` and exits. Repair the file or put back a copy; deleting it
 also deletes every accepted job.
 
+While RabbitMQ is not reachable, the coordinator and the participants keep trying.
+If RabbitMQ refuses the login or the virtual host, they exit with an error.
+
 The results are saved under `target\rabbitmq-results\<jobId>`. The desktop app
 can submit the same jobs:
 
@@ -77,6 +80,11 @@ the commands to start the storage are in
 [`config/taskflow.example.yml`](../config/taskflow.example.yml) lists the
 coordinator's settings with their defaults. Copy it to `config/taskflow.yml` and
 edit the copy. Environment variables override the file.
+
+A wrong value ends the program with an error. If the value should be a number, the
+error names the setting. Only the two cleanup functions, for old history and for
+unused result files, switch themselves off instead and log a warning. A misspelled
+setting name is not noticed: the program then uses the default.
 
 A task may run for 15 minutes in one attempt, as long as its executor reports it.
 Sixty seconds after the last report, the coordinator assigns the task again. The

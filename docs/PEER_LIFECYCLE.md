@@ -120,6 +120,8 @@ Focused coverage includes:
   result routing, invalid-message rejection, and startup failure;
 - `PeerNodeTest` and `WorkerAssignmentDeduplicationIntegrationTest` for
   command-line submit/result behavior and executor redelivery handling;
+- `ParticipantExitLiveTest` for a command-line participant that ends after an
+  invalid setting or a failed submission;
 - `InMemoryPeerRegistryTest` and `DatabaseManagerTest` for participant metadata
   lifecycle;
 - `JobIdsTest` and `PeerIdentityTest` for shared identifier behavior.

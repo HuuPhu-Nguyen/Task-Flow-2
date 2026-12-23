@@ -1,5 +1,7 @@
 package server.metrics;
 
+import protocol.NumericSettings;
+
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
@@ -95,7 +97,9 @@ public record MetricsEndpointConfig(boolean enabled, String host, int port) {
     }
 
     private static int intValue(String value, int fallback) {
-        return value == null ? fallback : Integer.parseInt(value);
+        return value == null
+                ? fallback
+                : NumericSettings.parseInt(PORT_PROPERTY + "/" + PORT_ENV, value);
     }
 
     private static String stringValue(String value, String fallback) {

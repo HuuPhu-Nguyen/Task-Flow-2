@@ -20,6 +20,7 @@ import transport.TransportAcknowledgement;
 import transport.TransportRoute;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -29,7 +30,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -41,6 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -710,6 +714,32 @@ class RabbitMqTransportLiveTest {
         try (Connection connection = connectionFactory(config).newConnection("taskflow-rabbitmq-live-test-inspect");
              Channel channel = connection.createChannel()) {
             return channel.queueDeclarePassive(queueName).getMessageCount();
+        }
+    }
+
+    @Test
+    void missingVirtualHostEndsTheFirstConnectionAttemptAgainstLiveBroker() throws Exception {
+        Assumptions.assumeTrue(liveTestEnabled(),
+                "Set -D" + LIVE_TEST_PROPERTY + "=true or " + LIVE_TEST_ENV + "=true to run live RabbitMQ tests.");
+        Map<String, String> settings = new HashMap<>(System.getenv());
+        settings.put("TASKFLOW_RABBITMQ_VHOST", "taskflow-missing");
+        // If a name has several addresses, the client only reports the error of the last one.
+        settings.put("TASKFLOW_RABBITMQ_HOST", InetAddress.getByName(
+                RabbitMqTransportConfig.fromEnvironment().host()).getHostAddress());
+        RabbitMqTransportConfig config = RabbitMqTransportConfig.fromEnvironment(settings);
+        RabbitMqRecoveryPolicy recoveryPolicy = RabbitMqRecoveryPolicy.fromEnvironment();
+
+        try (RabbitMqTransportConnector connector = new RabbitMqTransportConnector(
+                config,
+                recoveryPolicy,
+                () -> new RabbitMqTransport(config, recoveryPolicy),
+                delayMillis -> {
+                    throw new InterruptedException("The connector wants to try again.");
+                }
+        )) {
+            IOException refused = assertThrows(IOException.class, connector::connect);
+            assertTrue(RabbitMqTransportConnector.withReason(refused).getMessage()
+                    .contains("vhost taskflow-missing not found"));
         }
     }
 

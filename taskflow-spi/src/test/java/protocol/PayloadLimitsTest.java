@@ -59,6 +59,30 @@ class PayloadLimitsTest {
     }
 
     @Test
+    void settingsCheckReadsEveryLimit() {
+        PayloadLimits.requireValidSettings();
+        for (Map.Entry<String, String> limit : Map.of(
+                PayloadLimits.MAX_INPUT_BYTES_PROPERTY, PayloadLimits.MAX_INPUT_BYTES_ENV,
+                PayloadLimits.MAX_TASKS_PER_JOB_PROPERTY, PayloadLimits.MAX_TASKS_PER_JOB_ENV,
+                PayloadLimits.MAX_JOB_PAYLOAD_BYTES_PROPERTY, PayloadLimits.MAX_JOB_PAYLOAD_BYTES_ENV,
+                PayloadLimits.MAX_RESULT_BYTES_PROPERTY, PayloadLimits.MAX_RESULT_BYTES_ENV,
+                PayloadLimits.MAX_INLINE_PAYLOAD_BYTES_PROPERTY, PayloadLimits.MAX_INLINE_PAYLOAD_BYTES_ENV
+        ).entrySet()) {
+            System.setProperty(limit.getKey(), "64MB");
+            try {
+                IllegalArgumentException error = assertThrows(
+                        IllegalArgumentException.class,
+                        PayloadLimits::requireValidSettings
+                );
+
+                assertTrue(error.getMessage().startsWith(limit.getValue()), error.getMessage());
+            } finally {
+                System.clearProperty(limit.getKey());
+            }
+        }
+    }
+
+    @Test
     void estimatesBase64EncodedLength() {
         assertEquals(0, PayloadLimits.base64EncodedLength(0));
         assertEquals(4, PayloadLimits.base64EncodedLength(1));
