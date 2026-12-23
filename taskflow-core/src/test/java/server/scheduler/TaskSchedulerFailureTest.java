@@ -1034,6 +1034,20 @@ class TaskSchedulerFailureTest {
     }
 
     @Test
+    void lastErrorIsOneShortLineAndCanBeMissing() {
+        assertEquals("Task failed.", JobCompletionService.withLastError("Task failed.", null));
+        assertEquals("Task failed.", JobCompletionService.withLastError("Task failed.", " \n"));
+        assertEquals(
+                "Task failed. Last error: first line second line",
+                JobCompletionService.withLastError("Task failed.", "first line\r\n\u001b\tsecond line\n")
+        );
+        assertEquals(
+                "Task failed. Last error: " + "x".repeat(1_000) + "...",
+                JobCompletionService.withLastError("Task failed.", "x".repeat(1_001))
+        );
+    }
+
+    @Test
     void taskFailureAtRetryLimitReturnsFailedJobResult() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = new InMemoryPeerRegistry();
@@ -1060,7 +1074,11 @@ class TaskSchedulerFailureTest {
             assertNotNull(result);
             assertEquals("job-terminal-failure", result.getJobId());
             assertFalse(result.isSuccessful());
-            assertTrue(result.getErrorMessage().contains("reached max retries"));
+            assertEquals(
+                    "Task " + output.task().getTaskId()
+                            + " reached max retries. Last error: processor failed",
+                    result.getErrorMessage()
+            );
             assertEquals(0, peer.getActiveTasks());
             assertEquals(1L, scheduler.getMetricsSnapshot().jobsAcceptedTotal());
             assertEquals(0L, scheduler.getMetricsSnapshot().jobsCompletedTotal());

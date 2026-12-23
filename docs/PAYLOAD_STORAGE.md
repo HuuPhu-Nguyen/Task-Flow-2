@@ -66,8 +66,9 @@ The MinIO provider reads:
 | `TASKFLOW_MINIO_BUCKET` | `taskflow.minioBucket` | `taskflow` |
 
 Credentials have no source-controlled fallback. Missing provider/credentials do
-not affect small inline text/testing payloads, but a large conversion input or
-referenced download fails clearly; TaskFlow never falls back to a local path.
+not affect small inline text/testing payloads, but a large conversion input,
+output, or referenced download fails with an error that names the size limit and
+the missing settings; TaskFlow never falls back to a local path.
 Bucket creation remains an operator/deployment action.
 
 ## Local MinIO Environment

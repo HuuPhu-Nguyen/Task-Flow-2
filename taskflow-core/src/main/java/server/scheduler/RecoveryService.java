@@ -99,7 +99,7 @@ final class RecoveryService {
             if (job.isJobComplete()) {
                 jobCompletions.completeJob(job, true, null);
             } else if (job.hasTerminalFailure()) {
-                jobCompletions.failJob(job, "Job resumed with one or more terminal failed tasks.");
+                jobCompletions.failRecoveredJob(job);
             }
         }
     }

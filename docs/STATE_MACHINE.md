@@ -805,6 +805,8 @@ never one ambiguous edge.
   crashes at the durable `FINALIZING` boundary, recovers ordered aggregation,
   converges duplicate finalizers on one outbox identity, and replays that row
   after restart;
+  [`JobFinalizationCrashTest#recoveredJobWithAFailedTaskReportsItsLastError`](../taskflow-coordinator/src/test/java/server/JobFinalizationCrashTest.java)
+  restarts between T4a and J2 and fails the job with the stored error;
   [`DatabaseManagerTest#concurrentFinalizationCreatesOneTerminalStateAndOneOutbox`](../taskflow-persistence-sqlite/src/test/java/server/db/DatabaseManagerTest.java)
   proves the same single logical result under two SQLite finalizers.
 - [`CoordinatorStartupRecoveryTest#preservesAssignedTasksWithUnexpiredLeasesOnResume`](../taskflow-coordinator/src/test/java/server/CoordinatorStartupRecoveryTest.java)

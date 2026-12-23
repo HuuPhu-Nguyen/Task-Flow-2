@@ -6,12 +6,18 @@ import com.rabbitmq.client.ConnectionFactory;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import protocol.JobResultMessage;
+import protocol.JobSubmitMessage;
+import transport.OutboundTransportMessage;
+import transport.TransportRoute;
 import transport.rabbitmq.RabbitMqTopology;
+import transport.rabbitmq.RabbitMqTransport;
 import transport.rabbitmq.RabbitMqTransportConfig;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -42,18 +48,8 @@ class ParticipantExitLiveTest {
 
     @Test
     void failedSubmissionEndsTheProgram() throws Exception {
-        Assumptions.assumeTrue(
-                Boolean.getBoolean(LIVE_TEST_PROPERTY) || "true".equalsIgnoreCase(System.getenv(LIVE_TEST_ENV)),
-                "Set -D" + LIVE_TEST_PROPERTY + "=true or " + LIVE_TEST_ENV + "=true to run live RabbitMQ tests."
-        );
-        String name = "taskflow.live.exit." + UUID.randomUUID();
-        Map<String, String> settings = Map.of(
-                "TASKFLOW_RABBITMQ_EXCHANGE", name + ".exchange",
-                "TASKFLOW_RABBITMQ_QUEUE_PREFIX", name,
-                "TASKFLOW_RABBITMQ_DURABLE", "false",
-                "TASKFLOW_RABBITMQ_DEAD_LETTER_EXCHANGE", name + ".dlx",
-                "TASKFLOW_RABBITMQ_DEAD_LETTER_QUEUE", name + ".dlq"
-        );
+        assumeLiveBroker();
+        Map<String, String> settings = isolatedTopology();
         try {
             String output = runUntilExit(settings, "submit", "image", "png", "missing-picture.jpg");
 
@@ -62,6 +58,66 @@ class ParticipantExitLiveTest {
         } finally {
             deleteTopology(settings);
         }
+    }
+
+    @Test
+    void failedJobEndsTheProgramWithItsReason() throws Exception {
+        assumeLiveBroker();
+        Map<String, String> settings = isolatedTopology();
+        Path notes = Files.writeString(tempDir.resolve("notes.txt"), "some text");
+        try (RabbitMqTransport coordinator = new RabbitMqTransport(transportConfig(settings))) {
+            coordinator.declareTopology();
+            // Stands in for the coordinator and answers the job with a failure.
+            coordinator.subscribe(TransportRoute.JOB_SUBMIT, delivery -> {
+                JobSubmitMessage job = (JobSubmitMessage) delivery.message();
+                JobResultMessage failure = new JobResultMessage(
+                        "COORDINATOR",
+                        Instant.now().toString(),
+                        job.getJobId(),
+                        job.getTaskType(),
+                        false,
+                        List.of(),
+                        "Task task-1 reached max retries. Last error: Could not decode data for broken.jpg"
+                );
+                assertTrue(coordinator.publishToPeer(
+                        TransportRoute.JOB_RESULT,
+                        job.getNodeId(),
+                        new OutboundTransportMessage(TransportRoute.JOB_RESULT, "COORDINATOR", failure)
+                ));
+            });
+
+            String output = runUntilExit(settings, "submit", "text", "csv", notes.toString());
+
+            assertTrue(output.contains(
+                    "failed: Task task-1 reached max retries. Last error: Could not decode data for broken.jpg"
+            ), output);
+        } finally {
+            deleteTopology(settings);
+        }
+    }
+
+    private static void assumeLiveBroker() {
+        Assumptions.assumeTrue(
+                Boolean.getBoolean(LIVE_TEST_PROPERTY) || "true".equalsIgnoreCase(System.getenv(LIVE_TEST_ENV)),
+                "Set -D" + LIVE_TEST_PROPERTY + "=true or " + LIVE_TEST_ENV + "=true to run live RabbitMQ tests."
+        );
+    }
+
+    private static Map<String, String> isolatedTopology() {
+        String name = "taskflow.live.exit." + UUID.randomUUID();
+        return Map.of(
+                "TASKFLOW_RABBITMQ_EXCHANGE", name + ".exchange",
+                "TASKFLOW_RABBITMQ_QUEUE_PREFIX", name,
+                "TASKFLOW_RABBITMQ_DURABLE", "false",
+                "TASKFLOW_RABBITMQ_DEAD_LETTER_EXCHANGE", name + ".dlx",
+                "TASKFLOW_RABBITMQ_DEAD_LETTER_QUEUE", name + ".dlq"
+        );
+    }
+
+    private static RabbitMqTransportConfig transportConfig(Map<String, String> settings) {
+        Map<String, String> environment = new HashMap<>(System.getenv());
+        environment.putAll(settings);
+        return RabbitMqTransportConfig.fromEnvironment(environment);
     }
 
     private String runUntilExit(Map<String, String> settings, String... arguments) throws Exception {
@@ -90,9 +146,7 @@ class ParticipantExitLiveTest {
     }
 
     private static void deleteTopology(Map<String, String> settings) throws Exception {
-        Map<String, String> environment = new HashMap<>(System.getenv());
-        environment.putAll(settings);
-        RabbitMqTransportConfig config = RabbitMqTransportConfig.fromEnvironment(environment);
+        RabbitMqTransportConfig config = transportConfig(settings);
         RabbitMqTopology topology = new RabbitMqTopology(config);
         ConnectionFactory factory = new ConnectionFactory();
         factory.setHost(config.host());

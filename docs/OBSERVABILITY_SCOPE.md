@@ -161,7 +161,8 @@ Job lifecycle:
   `job_start_failed` storage-failure path.
 - `job_completed` records terminal scheduler completion with success and result
   count.
-- `job_failed` records terminal scheduler failure reasons.
+- `job_failed` records terminal scheduler failure reasons, with the executor's
+  last error when a task has used all its attempts.
 - `job_start_failed`, `job_start_failure_requester_missing`, and
   `job_start_failure_send_failed` record rejected or unroutable startup
   failures.

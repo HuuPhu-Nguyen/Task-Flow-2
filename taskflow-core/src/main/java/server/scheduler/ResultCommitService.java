@@ -190,7 +190,10 @@ final class ResultCommitService {
             } else {
                 jobCompletions.failJob(
                         job,
-                        "Task " + task.getTaskId() + " reached max retries."
+                        JobCompletionService.withLastError(
+                                "Task " + task.getTaskId() + " reached max retries.",
+                                result.getErrorMessage()
+                        )
                 );
             }
         }

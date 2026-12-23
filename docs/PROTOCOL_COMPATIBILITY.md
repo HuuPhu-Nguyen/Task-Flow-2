@@ -270,6 +270,10 @@ results of a finished job exceed the limit, the requester gets an unsuccessful
 `JOB_RESULT` without results instead, with the reason in `errorMessage`. See
 [Large Job Results](PAYLOAD_STORAGE.md#large-job-results).
 
+If a job fails because an executor reported an error on a task's last attempt,
+`errorMessage` ends with that error, on one line and cut after 1,000 characters.
+The text is written for people. It is not a stable format for programs.
+
 Invalid `JOB_SUBMIT` and `JOB_RESULT_REQUEST` messages that reach the scheduler
 are converted to failed `JOB_RESULT` responses when the requester can be
 routed. Invalid non-submit messages are rejected or dropped. This is a

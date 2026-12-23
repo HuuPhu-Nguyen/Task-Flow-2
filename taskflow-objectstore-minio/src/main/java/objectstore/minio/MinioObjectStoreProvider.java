@@ -4,6 +4,7 @@ import io.minio.MinioClient;
 import objectstore.ObjectStore;
 import objectstore.ObjectStoreException;
 import objectstore.ObjectStoreProvider;
+import protocol.PayloadLimits;
 
 /**
  * Environment-backed MinIO/S3-compatible runtime provider.
@@ -66,8 +67,9 @@ public final class MinioObjectStoreProvider implements ObjectStoreProvider {
         if (accessKey == null || secretKey == null) {
             throw new ObjectStoreException(
                     ObjectStoreException.Reason.STORAGE_FAILURE,
-                    ACCESS_KEY_ENV + " and " + SECRET_KEY_ENV
-                            + " are required for object-backed payloads."
+                    "Files of " + PayloadLimits.maxInlinePayloadBytes()
+                            + " bytes or more need object storage, but " + ACCESS_KEY_ENV
+                            + " and " + SECRET_KEY_ENV + " are not both set."
             );
         }
         return new Configuration(endpoint, accessKey, secretKey, bucket);

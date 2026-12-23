@@ -15,6 +15,7 @@ import protocol.TaskFailureClassification;
 import protocol.TaskResultMessage;
 import transport.TransientDeliveryException;
 
+import java.io.EOFException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -44,6 +45,23 @@ class PeerExecutionEngineTest {
             assertFalse(result.isSuccessful());
             assertEquals(7, result.getAttemptNumber());
             assertEquals("550e8400-e29b-41d4-a716-446655440000", result.getAssignmentId());
+        } finally {
+            engine.shutdown();
+        }
+    }
+
+    @Test
+    void exceptionWithoutTextIsReportedByItsType() throws Exception {
+        PeerExecutionEngine engine = new PeerExecutionEngine("peer-1");
+        try {
+            engine.registerProcessor("TEST", TaskResourceProfile.ofCapacityUnits(1), task -> {
+                throw new EOFException();
+            });
+
+            TaskResultMessage result = engine.executeTask(testTask()).get(2, TimeUnit.SECONDS);
+
+            assertFalse(result.isSuccessful());
+            assertEquals("java.io.EOFException", result.getErrorMessage());
         } finally {
             engine.shutdown();
         }

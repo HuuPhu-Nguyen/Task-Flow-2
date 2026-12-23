@@ -45,7 +45,8 @@ plugin classpaths.
 10. The requester acknowledges its final-result delivery after accepting it for
     its local handling policy. Successful results flow to
     `ClientJobPlugin.handleResult(...)`; failed results remain user-visible
-    terminal outcomes and are not passed to save plugins.
+    terminal outcomes and are not passed to save plugins. The command-line
+    `submit` then ends with exit code 1.
 
 ## JavaFX Implementation
 
@@ -120,8 +121,8 @@ Focused coverage includes:
   result routing, invalid-message rejection, and startup failure;
 - `PeerNodeTest` and `WorkerAssignmentDeduplicationIntegrationTest` for
   command-line submit/result behavior and executor redelivery handling;
-- `ParticipantExitLiveTest` for a command-line participant that ends after an
-  invalid setting or a failed submission;
+- `ParticipantExitLiveTest` for a command-line participant that ends with exit
+  code 1 after an invalid setting, a failed submission, or a failed job;
 - `InMemoryPeerRegistryTest` and `DatabaseManagerTest` for participant metadata
   lifecycle;
 - `JobIdsTest` and `PeerIdentityTest` for shared identifier behavior.

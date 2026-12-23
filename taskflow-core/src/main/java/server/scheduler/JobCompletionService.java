@@ -21,6 +21,7 @@ import java.util.TreeSet;
 /** Owns J1/J2 aggregation, result delivery, terminal persistence, and cleanup. */
 final class JobCompletionService {
     private static final long RESULT_DELIVERY_RETRY_INTERVAL_MILLIS = 1_000L;
+    private static final int MAX_LAST_ERROR_CHARS = 1_000;
 
     private final SchedulerState state;
     private final PeerRegistry registry;
@@ -67,6 +68,35 @@ final class JobCompletionService {
 
     void failJob(EmbarrassinglyParallelJob<?, ?> job, String reason) {
         completeJob(job, false, reason);
+    }
+
+    /** Fails a recovered job with the error that its failed task left in the database. */
+    void failRecoveredJob(EmbarrassinglyParallelJob<?, ?> job) {
+        JobStateStore store = persistence.store();
+        List<JobStateStore.TaskAttemptRecord> attempts = store == null
+                ? List.of()
+                : store.loadTaskAttempts(job.getJobId());
+        String lastError = attempts.stream()
+                .filter(attempt -> attempt.outcome() == JobStateStore.TaskAttemptOutcome.TERMINAL_FAILURE)
+                .map(JobStateStore.TaskAttemptRecord::failureReason)
+                .findFirst()
+                .orElse(null);
+        failJob(job, withLastError("Job resumed with one or more terminal failed tasks.", lastError));
+    }
+
+    /**
+     * Adds an executor's error, so that the requester learns why the task failed.
+     * The text comes from a plugin, so it is cut and put on one line.
+     */
+    static String withLastError(String reason, String lastError) {
+        if (lastError == null || lastError.isBlank()) {
+            return reason;
+        }
+        String text = lastError.strip();
+        if (text.length() > MAX_LAST_ERROR_CHARS) {
+            text = text.substring(0, MAX_LAST_ERROR_CHARS) + "...";
+        }
+        return reason + " Last error: " + text.replaceAll("[\\s\\p{Cc}]+", " ");
     }
 
     void completeJob(EmbarrassinglyParallelJob<?, ?> job, boolean success, String reason) {

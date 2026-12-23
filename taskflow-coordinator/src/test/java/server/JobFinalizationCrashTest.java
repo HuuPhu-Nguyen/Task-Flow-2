@@ -117,20 +117,60 @@ class JobFinalizationCrashTest {
         }
     }
 
+    @Test
+    void recoveredJobWithAFailedTaskReportsItsLastError() throws Exception {
+        Path dbPath = tempDir.resolve("taskflow-failed-task.db");
+        try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
+            insertJobWithTwoTasks(db);
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.COMMITTED,
+                    db.commitTaskAssignment(
+                            taskId(0),
+                            "peer-1",
+                            100L,
+                            "lease-owner",
+                            1_000L,
+                            1,
+                            FIRST_ASSIGNMENT_ID
+                    )
+            );
+            // The coordinator stops here, before it can fail the job.
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.COMMITTED,
+                    db.commitAssignedTaskFailure(
+                            taskId(0),
+                            1,
+                            FIRST_ASSIGNMENT_ID,
+                            "peer-1",
+                            1,
+                            JobStateStore.TaskAttemptOutcome.TERMINAL_FAILURE,
+                            "Could not decode data for broken.jpg",
+                            150L
+                    )
+            );
+            assertEquals("RUNNING", db.getJobHistory().getFirst().status());
+        }
+
+        try (DatabaseManager restarted = new DatabaseManager(dbPath.toString())) {
+            restoreRecoveredJobs(restarted, recover(restarted), new RecordingOutboxOutput(false));
+
+            assertEquals("FAILED", restarted.getJobHistory().getFirst().status());
+            JobResultMessage response = assertInstanceOf(
+                    JobResultMessage.class,
+                    restarted.loadPendingBrokerOutbox(10).getFirst().message().message()
+            );
+            assertFalse(response.isSuccessful());
+            assertEquals(
+                    "Job resumed with one or more terminal failed tasks."
+                            + " Last error: Could not decode data for broken.jpg",
+                    response.getErrorMessage()
+            );
+        }
+    }
+
     private static void seedFinalizingJob(Path dbPath) throws Exception {
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            assertTrue(db.insertJobWithTasks(
-                    JOB_ID,
-                    TASK_TYPE,
-                    REQUESTER_ID,
-                    RequesterTokens.hashToken("requester-token"),
-                    "",
-                    "",
-                    List.of(
-                            new JobStateStore.TaskStartupState(taskId(0), "payload-0"),
-                            new JobStateStore.TaskStartupState(taskId(1), "payload-1")
-                    )
-            ));
+            insertJobWithTwoTasks(db);
 
             assertEquals(
                     JobStateStore.DurableTransitionOutcome.COMMITTED,
@@ -186,6 +226,21 @@ class JobFinalizationCrashTest {
             assertEquals("FINALIZING", db.getJobHistory().getFirst().status());
             assertEquals(List.of(), db.loadPendingBrokerOutbox(10));
         }
+    }
+
+    private static void insertJobWithTwoTasks(DatabaseManager db) {
+        assertTrue(db.insertJobWithTasks(
+                JOB_ID,
+                TASK_TYPE,
+                REQUESTER_ID,
+                RequesterTokens.hashToken("requester-token"),
+                "",
+                "",
+                List.of(
+                        new JobStateStore.TaskStartupState(taskId(0), "payload-0"),
+                        new JobStateStore.TaskStartupState(taskId(1), "payload-1")
+                )
+        ));
     }
 
     private static CoordinatorStartupRecovery.RecoveryResult recover(DatabaseManager db) {

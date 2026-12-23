@@ -234,7 +234,8 @@ The processor receives a `TaskAssignMessage` and returns a JSON-serializable
 result object. Convert `task.getPayload()` into the typed model object used by
 the server job. Throw an exception when the task cannot be processed; the
 participant's executor engine converts failures into failed `TASK_RESULT`
-messages.
+messages. If the last attempt fails too, the requester sees the text of that
+exception, so name the file and the problem in it, and leave out secrets.
 
 A long task needs no extra code, because the participant reports its unfinished
 tasks. A processor that hangs keeps its task until the

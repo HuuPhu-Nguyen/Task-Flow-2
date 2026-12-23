@@ -66,11 +66,16 @@ can submit the same jobs:
 .\mvnw.cmd -pl taskflow-gui javafx:run
 ```
 
+If a job fails, `submit` prints the reason and ends with exit code 1. When a task
+has used all its attempts, the reason includes the last error, for example
+`Could not decode data for input.jpg`.
+
 Without a role profile, a participant uses `combined-runtime` and can both submit
 jobs and execute tasks. To run packaged programs without Maven, see
 [Release packaging](RELEASE_PACKAGING.md).
 
-Picture and video files of 8 MiB or more need object storage. That
+Picture and video files of 8 MiB or more need object storage, both before and
+after the conversion: a small JPG can become a large PNG. That
 [limit](PAYLOAD_STORAGE.md#inline-limit-and-reference-format) can be changed, and
 the commands to start the storage are in
 [Payload storage](PAYLOAD_STORAGE.md#local-minio-environment).

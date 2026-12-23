@@ -413,7 +413,7 @@ public class RabbitMqPeerNode {
             if (!result.isSuccessful()) {
                 LOGGER.error("event=job_failed job_id={} error={}", jobId, result.getErrorMessage());
                 settle(received.acknowledgement(), DeliveryDisposition.ACK_SUCCESS);
-                return;
+                throw new IllegalStateException("Job " + jobId + " failed: " + result.getErrorMessage());
             }
             try {
                 Path outputDir = writeJobResults(result, clientPlugins);

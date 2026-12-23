@@ -377,7 +377,8 @@ public class PeerExecutionEngine implements AutoCloseable {
                     TaskFailureClassification.PERMANENT_PAYLOAD_INTEGRITY
             );
         } catch (Exception e) {
-            return failedResult(task, e.getMessage(), TaskFailureClassification.RETRYABLE);
+            String error = e.getMessage() == null || e.getMessage().isBlank() ? e.toString() : e.getMessage();
+            return failedResult(task, error, TaskFailureClassification.RETRYABLE);
         }
     }
 
