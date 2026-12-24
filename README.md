@@ -22,7 +22,12 @@ Maven, JUnit 5, and Testcontainers.
 - A [100,000-task run](docs/reports/correctness-chaos.md) with duplicate
   messages, late results, dropped connections, and a restart of both RabbitMQ and
   the coordinator near its end. Every task completed, and no outdated result was
-  accepted.
+  accepted. The run took under 17 minutes with four executors inside one test
+  program.
+- A [speed test](docs/reports/scaling.md) without failures. Four executor
+  processes completed about 165 small tasks per second for one minute, and about
+  150 per second over an 11-minute run of 100,000 tasks. Both tests used one
+  laptop with an Intel i5-13500HX, 64 GB of memory, and Windows 11.
 - [Nine crash tests](docs/CRASH_WINDOW_MATRIX.md) that kill a process at a
   critical moment, such as after saving an assignment but before sending it.
 - More than 850 automated tests, including
