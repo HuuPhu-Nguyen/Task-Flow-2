@@ -473,6 +473,7 @@ try {
         "- Duplicate assignment/result publications: ``$($Audit.duplicateAssignmentsPublished) / $($Audit.duplicateResultsPublished)``",
         "- Scheduler duplicate/stale classifications: ``$($Audit.schedulerDuplicateResults) / $($Audit.schedulerStaleResults)``",
         "- Worker/broker/coordinator restarts: ``$($Audit.workerTerminations) / $($Audit.brokerRestarts) / $($Audit.coordinatorRestarts)``",
+        "- Completed tasks at the broker/coordinator restart: ``$($Audit.completedTasksAtBrokerRestart) / $($Audit.completedTasksAtCoordinatorRestart)``",
         "- Pending outbox during outage/at completion: ``$($Audit.pendingOutboxDuringBrokerOutage) / $($Audit.pendingOutboxAtCompletion)``",
         "- Poison deliveries/quarantines: ``$($Audit.poisonDeliveries) / $($Audit.transportQuarantines)``",
         "- Minimum active-task capacity sample: ``$($Audit.minimumWorkerActiveTasks)``",

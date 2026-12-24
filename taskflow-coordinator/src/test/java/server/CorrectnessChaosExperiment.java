@@ -143,6 +143,9 @@ public class CorrectnessChaosExperiment {
                 });
         private final AtomicReference<Throwable> asynchronousFailure =
                 new AtomicReference<>();
+        // Held for one fault at a time. An executor cannot reconnect while the
+        // broker is stopped or while the coordinator is being replaced.
+        private final Object faultInjection = new Object();
         private final Set<Long> delayedOrdinals =
                 ConcurrentHashMap.newKeySet();
         private final Set<Long> terminatedOrdinals =
@@ -179,6 +182,8 @@ public class CorrectnessChaosExperiment {
         private boolean brokerRestarted;
         private boolean coordinatorRestarted;
         private long pendingOutboxDuringBrokerOutage;
+        private long completedTasksAtBrokerRestart;
+        private long completedTasksAtCoordinatorRestart;
         private long startedAtMillis;
         private long finishedAtMillis;
         private boolean completed;
@@ -358,16 +363,18 @@ public class CorrectnessChaosExperiment {
                 if (!brokerRestarted
                         && completedTasks
                         >= config.brokerRestartAfterCompletions()
-                        && currentTransportQuarantines() >= 1L
-                        && workerTerminations.get()
-                        == config.workerTerminationCount()) {
-                    restartBroker(completedTasks);
+                        && currentTransportQuarantines() >= 1L) {
+                    synchronized (faultInjection) {
+                        restartBroker();
+                    }
                 }
                 if (!coordinatorRestarted
                         && completedTasks
                         >= config.coordinatorRestartAfterCompletions()
                         && brokerRestarted) {
-                    restartCoordinator(completedTasks);
+                    synchronized (faultInjection) {
+                        restartCoordinator();
+                    }
                 }
                 if (completedTasks == config.taskCount()
                         && durableTerminalJobCount() == config.jobCount()
@@ -394,10 +401,15 @@ public class CorrectnessChaosExperiment {
                     + asynchronousFailureDescription());
         }
 
-        private void restartBroker(long completedTasks) throws Exception {
+        private void restartBroker() throws Exception {
             brokerRestarted = true;
+            completedTasksAtBrokerRestart = requireRestartOnTime(
+                    "Broker",
+                    config.brokerRestartAfterCompletions()
+            );
             events.record("broker_restart_started", Map.of(
-                    "completedTasks", completedTasks
+                    "completedTasks", completedTasksAtBrokerRestart,
+                    "openJobs", durableRunningJobCount()
             ));
             stopBroker(broker);
             awaitCondition(
@@ -427,10 +439,15 @@ public class CorrectnessChaosExperiment {
             ));
         }
 
-        private void restartCoordinator(long completedTasks) throws Exception {
+        private void restartCoordinator() throws Exception {
             coordinatorRestarted = true;
+            completedTasksAtCoordinatorRestart = requireRestartOnTime(
+                    "Coordinator",
+                    config.coordinatorRestartAfterCompletions()
+            );
             events.record("coordinator_restart_started", Map.of(
-                    "completedTasks", completedTasks
+                    "completedTasks", completedTasksAtCoordinatorRestart,
+                    "openJobs", durableRunningJobCount()
             ));
             accumulateSchedulerMetrics(coordinator.metrics());
             coordinator.close();
@@ -441,6 +458,23 @@ public class CorrectnessChaosExperiment {
             ));
         }
 
+        /**
+         * A restart after most of the work is done would prove little about
+         * recovery, so a late one fails the run.
+         */
+        private long requireRestartOnTime(String component, int threshold) {
+            long completedTasks = durableCompletedTaskCount();
+            long latest = threshold
+                    + Math.max(1_000L, config.taskCount() / 10L);
+            assertTrue(
+                    completedTasks <= latest,
+                    component + " restart is late: " + completedTasks
+                            + " tasks are complete, and the limit is "
+                            + latest
+            );
+            return completedTasks;
+        }
+
         private void restartWorker(WorkerRuntime worker, long ordinal) {
             workerController.execute(() -> {
                 try {
@@ -449,25 +483,27 @@ public class CorrectnessChaosExperiment {
                             15_000L,
                             "poison quarantine before worker termination"
                     );
-                    events.record("worker_termination_started", Map.of(
-                            "workerId", worker.workerId,
-                            "taskOrdinal", ordinal
-                    ));
-                    worker.closeTransport();
-                    CoordinatorRuntime current = coordinator;
-                    if (current != null) {
-                        current.workerUnavailable(worker.workerId);
+                    synchronized (faultInjection) {
+                        events.record("worker_termination_started", Map.of(
+                                "workerId", worker.workerId,
+                                "taskOrdinal", ordinal
+                        ));
+                        worker.closeTransport();
+                        CoordinatorRuntime current = coordinator;
+                        if (current != null) {
+                            current.workerUnavailable(worker.workerId);
+                        }
+                        worker.startTransport();
+                        current = coordinator;
+                        if (current != null) {
+                            current.registerWorker(worker.workerId);
+                        }
+                        workerTerminations.incrementAndGet();
+                        events.record("worker_termination_completed", Map.of(
+                                "workerId", worker.workerId,
+                                "taskOrdinal", ordinal
+                        ));
                     }
-                    worker.startTransport();
-                    current = coordinator;
-                    if (current != null) {
-                        current.registerWorker(worker.workerId);
-                    }
-                    workerTerminations.incrementAndGet();
-                    events.record("worker_termination_completed", Map.of(
-                            "workerId", worker.workerId,
-                            "taskOrdinal", ordinal
-                    ));
                 } catch (Throwable failure) {
                     asynchronousFailure.compareAndSet(null, failure);
                 } finally {
@@ -759,6 +795,14 @@ public class CorrectnessChaosExperiment {
             );
             properties.setProperty("brokerRestarts", "1");
             properties.setProperty("coordinatorRestarts", "1");
+            properties.setProperty(
+                    "completedTasksAtBrokerRestart",
+                    Long.toString(completedTasksAtBrokerRestart)
+            );
+            properties.setProperty(
+                    "completedTasksAtCoordinatorRestart",
+                    Long.toString(completedTasksAtCoordinatorRestart)
+            );
             properties.setProperty(
                     "pendingOutboxDuringBrokerOutage",
                     Long.toString(pendingOutboxDuringBrokerOutage)
