@@ -15,7 +15,8 @@ remain in the [failure model](FAILURE_MODEL.md).
 
 Prerequisites are Java 21 or newer, Windows PowerShell, a running Docker Engine,
 and the repository checkout. RabbitMQ and MinIO images may be pulled on the
-first run.
+first run. The README has a
+[command for Linux and macOS](../README.md#watch-it-handle-a-failure).
 
 From the repository root:
 

@@ -159,10 +159,19 @@ docker compose down --remove-orphans
 
 ### Watch it handle a failure
 
-This script needs Windows PowerShell, Java 21 or newer, and Docker:
+This demo needs Java 21 or newer and Docker. The first run downloads libraries
+and can print nothing for a few minutes. On Windows, run it in PowerShell:
 
 ```powershell
 .\scripts\demo-reviewer.ps1
+```
+
+On Linux and macOS:
+
+```bash
+./mvnw -q -pl taskflow-coordinator -am -Dtaskflow.reviewer.demo=true \
+  -Dtest=ReviewerDemoTest -Dsurefire.failIfNoSpecifiedTests=false test \
+  | grep -E '^(TF0804|\[ERROR\])'
 ```
 
 It prints the steps of one job whose first executor goes silent. Shortened:
@@ -180,10 +189,17 @@ RESULT PASS trace_steps=12
 ```
 
 The [reviewer demo](docs/REVIEWER_DEMO.md) explains each step. A
-[smaller version](docs/STALE_RESULT_DEMO.md) needs no Docker:
+[smaller version](docs/STALE_RESULT_DEMO.md) needs no Docker. On Windows:
 
 ```powershell
 .\scripts\demo-stale-result-fencing.ps1
+```
+
+On Linux and macOS:
+
+```bash
+./mvnw -q -pl taskflow-coordinator -am -Dtest=StaleResultTraceDemoTest \
+  -Dsurefire.failIfNoSpecifiedTests=false test | grep -E '^(TF0604|\[ERROR\])'
 ```
 
 ### Run the programs directly

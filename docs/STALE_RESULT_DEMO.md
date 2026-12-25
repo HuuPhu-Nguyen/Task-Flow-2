@@ -6,7 +6,8 @@ database with an injected clock and two fixed assignment IDs. RabbitMQ, Docker,
 wall-clock sleeps, and external services are not required.
 
 Prerequisites are Java 21, Windows PowerShell, and the repository checkout; the
-command uses the checked-in Maven wrapper.
+command uses the checked-in Maven wrapper. The README has a
+[command for Linux and macOS](../README.md#watch-it-handle-a-failure).
 
 ## Run
 
