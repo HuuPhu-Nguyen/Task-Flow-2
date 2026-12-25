@@ -51,9 +51,17 @@ class OrphanOutputGcTest {
                 tempDir.resolve("orphan-output-gc.db").toString()
         );
              OrphanOutputGc gc = collector(objects, database, clock, 1_000L, 10)) {
-            database.insertJob("job-crash", "TEST_TASK", "requester-1", 1);
-            database.insertTask("task-crash", "job-crash");
-            assertTrue(database.markTaskAssigned(
+            assertEquals(JobStateStore.JobSubmissionOutcome.COMMITTED, database.commitJobSubmission(
+                    "job-crash",
+                    "TEST_TASK",
+                    "requester-1",
+                    "",
+                    "",
+                    "v1:job-crash",
+                    "",
+                    List.of(new JobStateStore.TaskStartupState("task-crash", "payload"))
+            ).outcome());
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, database.commitTaskAssignment(
                     "task-crash",
                     "peer-1",
                     100L,
@@ -62,8 +70,11 @@ class OrphanOutputGcTest {
                     1,
                     ASSIGNMENT_1
             ));
-            assertTrue(database.markTaskRetried(
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, database.commitAssignedTaskFailure(
                     "task-crash",
+                    1,
+                    ASSIGNMENT_1,
+                    "peer-1",
                     1,
                     JobStateStore.TaskAttemptOutcome.RETRY_SCHEDULED,
                     "executor_crashed",

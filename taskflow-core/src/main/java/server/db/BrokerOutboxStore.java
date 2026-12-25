@@ -4,13 +4,18 @@ import protocol.Message;
 import protocol.MessageValidator;
 import protocol.TaskAssignMessage;
 import server.job.AssignmentIdentity;
-import server.runtime.UuidAssignmentIdGenerator;
 import transport.TransportRoute;
 
 import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
 
+/**
+ * State transitions that commit together with the broker message they cause,
+ * and the queue of messages that still have to be published.
+ *
+ * <p>A store must write the transition and its outbox row in one transaction. As
+ * in {@link JobStateStore}, no method has a default body.</p>
+ */
 public interface BrokerOutboxStore {
     enum PendingOutboxCountOutcome {
         COUNTED,
@@ -202,37 +207,13 @@ public interface BrokerOutboxStore {
         }
     }
 
-    Optional<OutboxRecord> enqueueBrokerOutbox(OutboxMessage message);
-
     /**
-     * Creates the next assignment generation and its exact TASK_ASSIGN outbox
-     * row in one durable transaction. The supplied message is an identity-free
-     * routing/payload template. This compatibility overload uses the production
-     * UUID adapter; deterministic callers should supply an assignment ID below.
+     * Creates the next durable attempt with the supplied assignment ID and its
+     * exact TASK_ASSIGN outbox row in one transaction. The transaction owns the
+     * monotonic attempt number. The supplied message is an identity-free
+     * routing/payload template.
      */
-    default Optional<CommittedTaskAssignment> createTaskAssignmentAndEnqueueBrokerOutbox(
-            String taskId,
-            String peerId,
-            long startedAt,
-            String leaseOwnerId,
-            long leaseExpiresAt,
-            OutboxMessage messageTemplate) {
-        return createTaskAssignmentAndEnqueueBrokerOutbox(
-                taskId,
-                peerId,
-                startedAt,
-                leaseOwnerId,
-                leaseExpiresAt,
-                UuidAssignmentIdGenerator.INSTANCE.nextAssignmentId(),
-                messageTemplate
-        );
-    }
-
-    /**
-     * Creates the next durable attempt using the supplied assignment-ID
-     * candidate. The transaction still owns the monotonic attempt number.
-     */
-    Optional<CommittedTaskAssignment> createTaskAssignmentAndEnqueueBrokerOutbox(
+    TaskAssignmentCommit commitTaskAssignmentAndEnqueueBrokerOutbox(
             String taskId,
             String peerId,
             long startedAt,
@@ -241,82 +222,29 @@ public interface BrokerOutboxStore {
             String assignmentId,
             OutboxMessage messageTemplate);
 
-    default TaskAssignmentCommit commitTaskAssignmentAndEnqueueBrokerOutbox(
-            String taskId,
-            String peerId,
-            long startedAt,
-            String leaseOwnerId,
-            long leaseExpiresAt,
-            String assignmentId,
-            OutboxMessage messageTemplate) {
-        Optional<CommittedTaskAssignment> committed = createTaskAssignmentAndEnqueueBrokerOutbox(
-                taskId,
-                peerId,
-                startedAt,
-                leaseOwnerId,
-                leaseExpiresAt,
-                assignmentId,
-                messageTemplate
-        );
-        return committed
-                .map(value -> new TaskAssignmentCommit(
-                        JobStateStore.DurableTransitionOutcome.COMMITTED,
-                        value
-                ))
-                .orElseGet(() -> new TaskAssignmentCommit(
-                        JobStateStore.DurableTransitionOutcome.STORAGE_FAILURE,
-                        null
-                ));
-    }
+    /**
+     * Ends a job as completed, stores its result, and enqueues the exact
+     * JOB_RESULT message in one transaction.
+     */
+    OutboxCommit commitJobCompletedAndEnqueueBrokerOutbox(String jobId,
+                                                          Object resultPayload,
+                                                          OutboxMessage message);
 
-    Optional<OutboxRecord> markJobCompletedAndEnqueueBrokerOutbox(String jobId,
-                                                                  Object resultPayload,
-                                                                  OutboxMessage message);
-
-    Optional<OutboxRecord> markJobFailedAndEnqueueBrokerOutbox(String jobId,
-                                                               Collection<TaskFailureUpdate> taskFailures,
-                                                               OutboxMessage message);
-
-    default OutboxCommit commitJobCompletedAndEnqueueBrokerOutbox(String jobId,
-                                                                   Object resultPayload,
-                                                                   OutboxMessage message) {
-        return markJobCompletedAndEnqueueBrokerOutbox(jobId, resultPayload, message)
-                .map(record -> new OutboxCommit(JobStateStore.DurableTransitionOutcome.COMMITTED, record))
-                .orElseGet(() -> new OutboxCommit(
-                        JobStateStore.DurableTransitionOutcome.STORAGE_FAILURE,
-                        null
-                ));
-    }
-
-    default OutboxCommit commitJobFailedAndEnqueueBrokerOutbox(
+    /**
+     * Ends a job and its listed tasks as failed and enqueues the exact
+     * JOB_RESULT message in one transaction.
+     */
+    OutboxCommit commitJobFailedAndEnqueueBrokerOutbox(
             String jobId,
             Collection<TaskFailureUpdate> taskFailures,
-            OutboxMessage message) {
-        return markJobFailedAndEnqueueBrokerOutbox(jobId, taskFailures, message)
-                .map(record -> new OutboxCommit(JobStateStore.DurableTransitionOutcome.COMMITTED, record))
-                .orElseGet(() -> new OutboxCommit(
-                        JobStateStore.DurableTransitionOutcome.STORAGE_FAILURE,
-                        null
-                ));
-    }
+            OutboxMessage message);
 
     List<OutboxRecord> loadPendingBrokerOutbox(int limit);
 
     PendingOutboxCount countPendingBrokerOutbox();
 
-    default PendingOutboxMetrics observePendingBrokerOutbox() {
-        PendingOutboxCount count = countPendingBrokerOutbox();
-        if (count == null || !count.counted()) {
-            return PendingOutboxMetrics.storageFailure();
-        }
-        if (count.count() == 0L) {
-            return PendingOutboxMetrics.observed(0L, 0L);
-        }
-        List<OutboxRecord> oldest = loadPendingBrokerOutbox(1);
-        return oldest == null || oldest.isEmpty()
-                ? PendingOutboxMetrics.storageFailure()
-                : PendingOutboxMetrics.observed(count.count(), oldest.getFirst().createdAt());
-    }
+    /** Reads the number of pending messages and the age of the oldest one together. */
+    PendingOutboxMetrics observePendingBrokerOutbox();
 
     boolean markBrokerOutboxPublished(long outboxId, long publishedAt);
 

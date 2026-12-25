@@ -33,13 +33,9 @@ import server.runtime.TaskFlowClock;
 
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.ArrayDeque;
 import java.util.Collection;
-import java.util.Deque;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -92,7 +88,7 @@ class TaskSchedulerPersistenceTest {
             );
             assertEquals(1L, scheduler.getMetricsSnapshot().activeJobs());
             assertEquals(1L, scheduler.getMetricsSnapshot().activeTasks());
-            assertEquals(1L, startupCommitCount(store));
+            assertEquals(1L, store.submissionCommits());
         } finally {
             scheduler.requestShutdownAfterDrain();
             schedulerThread.join(2_000L);
@@ -137,7 +133,7 @@ class TaskSchedulerPersistenceTest {
             );
             assertEquals(1L, scheduler.getMetricsSnapshot().activeJobs());
             assertEquals(2L, scheduler.getMetricsSnapshot().activeTasks());
-            assertEquals(1L, startupCommitCount(store));
+            assertEquals(1L, store.submissionCommits());
         } finally {
             scheduler.requestShutdownAfterDrain();
             schedulerThread.join(2_000L);
@@ -148,7 +144,7 @@ class TaskSchedulerPersistenceTest {
     void pendingOutboxThresholdRejectsWithoutDurableJobMutation() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         OutboxRecordingJobStateStore store = new OutboxRecordingJobStateStore();
-        store.enqueueBrokerOutbox(testPendingOutboxMessage());
+        store.addOutboxRecord(testPendingOutboxMessage());
         TaskCapturingOutput output = new TaskCapturingOutput();
         SchedulerConfig config = SchedulerConfig.fromEnvironment(Map.of(
                 "TASKFLOW_MAX_PENDING_OUTBOX_ROWS", "1"
@@ -176,7 +172,7 @@ class TaskSchedulerPersistenceTest {
                     1L,
                     1L
             );
-            assertEquals(0L, startupCommitCount(store));
+            assertEquals(0L, store.submissionCommits());
             assertEquals(0L, scheduler.getMetricsSnapshot().activeJobs());
             assertEquals(1, store.pendingOutboxCountReads());
         } finally {
@@ -208,13 +204,13 @@ class TaskSchedulerPersistenceTest {
         try {
             mailbox.put(new MessageEnvelope(submit, "requester-1"));
             assertTrue(awaitActiveJobs(scheduler, 1L));
-            store.enqueueBrokerOutbox(testPendingOutboxMessage());
+            store.addOutboxRecord(testPendingOutboxMessage());
             mailbox.put(new MessageEnvelope(submit, "requester-1"));
 
             assertTrue(output.awaitResult());
             assertEquals("Job is still running.", output.result().getErrorMessage());
             assertNull(output.result().getAdmissionRejection());
-            assertEquals(1L, startupCommitCount(store));
+            assertEquals(1L, store.submissionCommits());
             assertEquals(1, store.pendingOutboxCountReads());
         } finally {
             scheduler.requestShutdownAfterDrain();
@@ -248,7 +244,7 @@ class TaskSchedulerPersistenceTest {
             assertFalse(output.result().isSuccessful());
             assertTrue(output.result().getErrorMessage().contains("could not read"));
             assertNull(output.result().getAdmissionRejection());
-            assertEquals(0L, startupCommitCount(store));
+            assertEquals(0L, store.submissionCommits());
             assertEquals(0L, scheduler.getMetricsSnapshot().activeJobs());
             assertEquals(1, store.pendingOutboxCountReads());
         } finally {
@@ -285,7 +281,7 @@ class TaskSchedulerPersistenceTest {
             assertTrue(output.awaitResult());
             assertFalse(output.result().isSuccessful());
             assertTrue(output.result().getErrorMessage().contains("could not read"));
-            assertEquals(0L, startupCommitCount(store));
+            assertEquals(0L, store.submissionCommits());
             assertFalse(scheduler.getOverloadSnapshot().pendingOutboxObservationHealthy());
         } finally {
             scheduler.requestShutdownAfterDrain();
@@ -297,7 +293,7 @@ class TaskSchedulerPersistenceTest {
     void successfulJobPersistsLifecycleTransitions() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         TaskCapturingOutput output = new TaskCapturingOutput();
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
@@ -353,7 +349,7 @@ class TaskSchedulerPersistenceTest {
     void successfulJobDeliversAndPersistsSemanticResultPayload() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         TaskCapturingOutput output = new TaskCapturingOutput();
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, SchedulerConfig.defaults());
         Thread schedulerThread = new Thread(scheduler, "scheduler-semantic-result-test");
@@ -515,7 +511,7 @@ class TaskSchedulerPersistenceTest {
     void terminalTaskFailurePersistsFailedTaskAndJob() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         TaskCapturingOutput output = new TaskCapturingOutput();
         SchedulerConfig config = SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_MAX_TASK_RETRIES", "1"));
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, config);
@@ -549,7 +545,7 @@ class TaskSchedulerPersistenceTest {
     void peerReportedFailurePersistsRetryAttemptHistory() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         MultiTaskOutput output = new MultiTaskOutput();
         SchedulerConfig config = SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_MAX_TASK_RETRIES", "2"));
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, config);
@@ -586,7 +582,7 @@ class TaskSchedulerPersistenceTest {
     void payloadIntegrityFailurePersistsTerminalAttemptWithoutRetry() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         TaskCapturingOutput output = new TaskCapturingOutput();
         SchedulerConfig config = SchedulerConfig.fromEnvironment(Map.of(
                 "TASKFLOW_MAX_TASK_RETRIES",
@@ -647,7 +643,7 @@ class TaskSchedulerPersistenceTest {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         MutableClock clock = new MutableClock(10_000L);
         InMemoryPeerRegistry registry = registryWithPeer("slow-peer");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         TaskCapturingOutput output = new TaskCapturingOutput();
         SchedulerConfig config = SchedulerConfig.fromEnvironment(Map.of(
                 "TASKFLOW_TASK_TIMEOUT_MS", "1",
@@ -699,7 +695,7 @@ class TaskSchedulerPersistenceTest {
     void peerDisconnectPersistsReleaseAttemptHistoryAndIgnoresStaleResult() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         MultiTaskOutput output = new MultiTaskOutput();
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, SchedulerConfig.defaults());
         Thread schedulerThread = new Thread(scheduler, "scheduler-attempt-disconnect-history-test");
@@ -750,7 +746,7 @@ class TaskSchedulerPersistenceTest {
     void startupPersistenceFailureReturnsFailureWithoutDispatchingTask() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore(false);
+        InMemoryJobStateStore store = new InMemoryJobStateStore(false);
         TaskCapturingOutput output = new TaskCapturingOutput();
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, SchedulerConfig.defaults());
         Thread schedulerThread = new Thread(scheduler, "scheduler-persistence-startup-failure-test");
@@ -778,7 +774,7 @@ class TaskSchedulerPersistenceTest {
     void legacyPersistedJobIdCollisionReturnsFailureWithoutStartupWrite() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         store.addExistingJobId("job-persisted-duplicate");
         TaskCapturingOutput output = new TaskCapturingOutput();
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, SchedulerConfig.defaults());
@@ -808,7 +804,7 @@ class TaskSchedulerPersistenceTest {
     void assignmentPersistenceFailureReturnsFailureWithoutDispatchingTask() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore(true, "markTaskAssigned");
+        InMemoryJobStateStore store = new InMemoryJobStateStore(true, "markTaskAssigned");
         TaskCapturingOutput output = new TaskCapturingOutput();
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, SchedulerConfig.defaults());
         Thread schedulerThread = new Thread(scheduler, "scheduler-assignment-persistence-failure-test");
@@ -846,7 +842,7 @@ class TaskSchedulerPersistenceTest {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         MutableClock clock = new MutableClock(5_000L);
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         store.failNextTransition("commitAssignedTaskFailure");
         store.failNextTransition("commitJobFailed");
         DispatchFailingOutput output = new DispatchFailingOutput();
@@ -1095,7 +1091,7 @@ class TaskSchedulerPersistenceTest {
     void retryPersistenceFailureReturnsFailureInsteadOfRedispatching() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore(true, "markTaskRetried");
+        InMemoryJobStateStore store = new InMemoryJobStateStore(true, "markTaskRetried");
         TaskCapturingOutput output = new TaskCapturingOutput();
         SchedulerConfig config = SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_MAX_TASK_RETRIES", "2"));
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, config);
@@ -1139,7 +1135,7 @@ class TaskSchedulerPersistenceTest {
     void terminalTaskWriteFailurePreservesAssignedProjectionAndCapacity() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore(true, "markTaskFailed");
+        InMemoryJobStateStore store = new InMemoryJobStateStore(true, "markTaskFailed");
         TaskCapturingOutput output = new TaskCapturingOutput();
         RecordingAcknowledgement acknowledgement = new RecordingAcknowledgement();
         SchedulerConfig config = SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_MAX_TASK_RETRIES", "1"));
@@ -1182,7 +1178,7 @@ class TaskSchedulerPersistenceTest {
     void taskCompletionStorageFailureRequeuesWithoutMutatingMemoryOrMetrics() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore(true, "markTaskCompleted");
+        InMemoryJobStateStore store = new InMemoryJobStateStore(true, "markTaskCompleted");
         TaskCapturingOutput output = new TaskCapturingOutput();
         RecordingAcknowledgement acknowledgement = new RecordingAcknowledgement();
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, SchedulerConfig.defaults());
@@ -1239,7 +1235,7 @@ class TaskSchedulerPersistenceTest {
     void staleResultIsAcknowledgedWithoutRequeueOrSuccessAccounting() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         TaskCapturingOutput output = new TaskCapturingOutput();
         RecordingAcknowledgement staleAcknowledgement = new RecordingAcknowledgement();
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, SchedulerConfig.defaults());
@@ -1297,7 +1293,7 @@ class TaskSchedulerPersistenceTest {
     void duplicateResultIsAcknowledgedWithoutRequeueOrSecondSuccess() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         MultiTaskOutput output = new MultiTaskOutput();
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, SchedulerConfig.defaults());
         Logger schedulerLogger = (Logger) LoggerFactory.getLogger(TaskScheduler.class);
@@ -1379,7 +1375,7 @@ class TaskSchedulerPersistenceTest {
     void finalJobCompletionPersistenceFailureKeepsProjectionActiveAndSuppressesResult() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore(true, "markJobCompleted");
+        InMemoryJobStateStore store = new InMemoryJobStateStore(true, "markJobCompleted");
         TaskCapturingOutput output = new TaskCapturingOutput();
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, SchedulerConfig.defaults());
         Thread schedulerThread = new Thread(scheduler, "scheduler-final-persistence-failure-test");
@@ -1427,7 +1423,7 @@ class TaskSchedulerPersistenceTest {
     void finalJobFailurePersistenceFailureKeepsProjectionActiveAndSuppressesResult() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore(true, "markJobFailed");
+        InMemoryJobStateStore store = new InMemoryJobStateStore(true, "markJobFailed");
         TaskCapturingOutput output = new TaskCapturingOutput();
         SchedulerConfig config = SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_MAX_TASK_RETRIES", "1"));
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, config);
@@ -1464,7 +1460,7 @@ class TaskSchedulerPersistenceTest {
     void oneShotJobCompletionWriteFailureProjectsOnlyAfterRetryCommits() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         store.failNextTransition("commitJobCompleted");
         TaskCapturingOutput output = new TaskCapturingOutput();
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, SchedulerConfig.defaults());
@@ -1499,7 +1495,7 @@ class TaskSchedulerPersistenceTest {
     void oneShotJobFailureWriteFailureProjectsOnlyAfterRetryCommits() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         store.failNextTransition("commitJobFailed");
         TaskCapturingOutput output = new TaskCapturingOutput();
         SchedulerConfig config = SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_MAX_TASK_RETRIES", "1"));
@@ -1536,7 +1532,7 @@ class TaskSchedulerPersistenceTest {
     void undeliverableFinalJobResultIsAbandonedAfterDurableCompletion() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         UndeliverableResultOutput output = new UndeliverableResultOutput();
         SchedulerConfig config = SchedulerConfig.fromEnvironment(Map.of(
                 "TASKFLOW_JOB_RESULT_MAX_DELIVERY_ATTEMPTS", "1"
@@ -1573,7 +1569,7 @@ class TaskSchedulerPersistenceTest {
     @Test
     void restoredCompletedJobPublishesFinalResultAndPersistsCompletion() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         TaskCapturingOutput output = new TaskCapturingOutput();
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
@@ -1602,7 +1598,7 @@ class TaskSchedulerPersistenceTest {
     @Test
     void completedResultRequestLoadsPersistedJobResult() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         String requesterToken = "requester-token";
         store.setCompletedResult(new JobStateStore.CompletedJobResultState(
                 "job-completed-result",
@@ -1649,7 +1645,7 @@ class TaskSchedulerPersistenceTest {
     @Test
     void storedResultTooLargeForOneMessageIsAnsweredWithTheReason() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         store.setCompletedResult(new JobStateStore.CompletedJobResultState(
                 "job-large-stored",
                 "TEST_TASK",
@@ -1687,7 +1683,7 @@ class TaskSchedulerPersistenceTest {
     @Test
     void completedResultRequestRejectsWrongRequesterToken() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         store.setCompletedResult(new JobStateStore.CompletedJobResultState(
                 "job-owned-result",
                 "TEST_TASK",
@@ -1734,7 +1730,7 @@ class TaskSchedulerPersistenceTest {
     void signedJobSubmitPersistsRequesterIdentityKey() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         TaskCapturingOutput output = new TaskCapturingOutput();
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
@@ -1764,7 +1760,7 @@ class TaskSchedulerPersistenceTest {
     @Test
     void signedJobSubmitRejectsInvalidRequesterIdentitySignature() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         TaskCapturingOutput output = new TaskCapturingOutput();
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
@@ -1817,7 +1813,7 @@ class TaskSchedulerPersistenceTest {
     @Test
     void completedResultRequestRequiresSignedRequesterIdentityForIdentityBoundJob() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         String requesterToken = "requester-token";
         RequesterIdentity.Credentials identity = RequesterIdentity.newCredentials();
         store.setCompletedResult(new JobStateStore.CompletedJobResultState(
@@ -1864,7 +1860,7 @@ class TaskSchedulerPersistenceTest {
     @Test
     void completedResultRequestRejectsMismatchedRequesterIdentityKey() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         String requesterToken = "requester-token";
         RequesterIdentity.Credentials ownerIdentity = RequesterIdentity.newCredentials();
         RequesterIdentity.Credentials wrongIdentity = RequesterIdentity.newCredentials();
@@ -1912,7 +1908,7 @@ class TaskSchedulerPersistenceTest {
     @Test
     void completedResultRequestRejectsInvalidRequesterIdentitySignature() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         String requesterToken = "requester-token";
         RequesterIdentity.Credentials identity = RequesterIdentity.newCredentials();
         store.setCompletedResult(new JobStateStore.CompletedJobResultState(
@@ -1969,7 +1965,7 @@ class TaskSchedulerPersistenceTest {
     @Test
     void completedResultRequestAcceptsValidRequesterIdentitySignature() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         String requesterToken = "requester-token";
         RequesterIdentity.Credentials identity = RequesterIdentity.newCredentials();
         store.setCompletedResult(new JobStateStore.CompletedJobResultState(
@@ -2016,7 +2012,7 @@ class TaskSchedulerPersistenceTest {
     void completedResultRequestReportsRunningJobWithoutRemovingIt() throws Exception {
         BlockingQueue<MessageEnvelope> mailbox = new LinkedBlockingQueue<>();
         InMemoryPeerRegistry registry = registryWithPeer("peer-1");
-        RecordingJobStateStore store = new RecordingJobStateStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         TaskCapturingOutput output = new TaskCapturingOutput();
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
@@ -2096,12 +2092,6 @@ class TaskSchedulerPersistenceTest {
                         "pending"
                 )
         );
-    }
-
-    private static long startupCommitCount(RecordingJobStateStore store) {
-        return store.events().stream()
-                .filter(event -> event.startsWith("insertJobWithTasks:"))
-                .count();
     }
 
     private static void assertAdmissionRejection(JobResultMessage result,
@@ -2309,7 +2299,7 @@ class TaskSchedulerPersistenceTest {
         return scheduler.getMetricsSnapshot().activeJobs() == expected;
     }
 
-    private static boolean awaitTransitionAttempts(RecordingJobStateStore store,
+    private static boolean awaitTransitionAttempts(InMemoryJobStateStore store,
                                                    String operation,
                                                    int expected) throws InterruptedException {
         return awaitMonitor(store, () -> store.transitionAttempts(operation) >= expected);
@@ -2606,573 +2596,9 @@ class TaskSchedulerPersistenceTest {
         }
     }
 
-    private static class RecordingJobStateStore implements JobStateStore {
-        private final List<String> events = new ArrayList<>();
-        private final Map<String, String> taskJobIds = new LinkedHashMap<>();
-        private final Map<String, Deque<TaskAttemptRecord>> attemptsByJobId = new LinkedHashMap<>();
-        private final CountDownLatch taskAssigned = new CountDownLatch(1);
-        private final CountDownLatch jobCompleted = new CountDownLatch(1);
-        private final CountDownLatch jobFailed = new CountDownLatch(1);
-        private final java.util.Set<String> existingJobIds = new java.util.LinkedHashSet<>();
-        private final java.util.Set<String> failOnceTransitions = new java.util.LinkedHashSet<>();
-        private final Map<String, Integer> transitionAttempts = new LinkedHashMap<>();
-        private final boolean jobStartupPersists;
-        private final String failingOperation;
-        private JobStateStore.CompletedJobResultState completedResult;
-        private String lastRequesterIdentityKey = "";
-        private Object lastCompletedResultPayload;
-        private String lastLeaseOwnerId = "";
-        private long lastLeaseExpiresAt;
-
-        private RecordingJobStateStore() {
-            this(true);
-        }
-
-        private RecordingJobStateStore(boolean jobStartupPersists) {
-            this(jobStartupPersists, "");
-        }
-
-        private RecordingJobStateStore(boolean jobStartupPersists, String failingOperation) {
-            this.jobStartupPersists = jobStartupPersists;
-            this.failingOperation = failingOperation == null ? "" : failingOperation;
-        }
-
-        @Override
-        public synchronized boolean insertJobWithTasks(String jobId,
-                                                       String taskType,
-                                                       String requesterId,
-                                                       String requesterTokenHash,
-                                                       String requesterIdentityKey,
-                                                       String parameter,
-                                                       Collection<TaskStartupState> tasks) {
-            lastRequesterIdentityKey = requesterIdentityKey == null ? "" : requesterIdentityKey;
-            return JobStateStore.super.insertJobWithTasks(
-                    jobId,
-                    taskType,
-                    requesterId,
-                    requesterTokenHash,
-                    requesterIdentityKey,
-                    parameter,
-                    tasks
-            );
-        }
-
-        @Override
-        public synchronized boolean insertJobWithTasks(String jobId,
-                                                       String taskType,
-                                                       String requesterId,
-                                                       int fileCount,
-                                                       Collection<String> taskIds) {
-            events.add("insertJobWithTasks:" + jobId + ":" + taskType + ":" + requesterId + ":"
-                    + fileCount + ":" + String.join(",", taskIds));
-            for (String taskId : taskIds) {
-                taskJobIds.put(taskId, jobId);
-            }
-            if (jobStartupPersists) {
-                existingJobIds.add(jobId);
-            }
-            return jobStartupPersists;
-        }
-
-        @Override
-        public synchronized boolean insertJob(String jobId, String taskType, String requesterId, int fileCount) {
-            events.add("insertJob:" + jobId + ":" + taskType + ":" + requesterId + ":" + fileCount);
-            existingJobIds.add(jobId);
-            return true;
-        }
-
-        @Override
-        public synchronized boolean hasJob(String jobId) {
-            return existingJobIds.contains(jobId);
-        }
-
-        @Override
-        public synchronized boolean insertTask(String taskId, String jobId) {
-            events.add("insertTask:" + taskId + ":" + jobId);
-            taskJobIds.put(taskId, jobId);
-            return true;
-        }
-
-        @Override
-        public synchronized boolean markTaskAssigned(String taskId, String peerId, long startedAt) {
-            return markTaskAssigned(taskId, peerId, startedAt, "", 0L);
-        }
-
-        @Override
-        public synchronized boolean markTaskAssigned(String taskId,
-                                                     String peerId,
-                                                     long startedAt,
-                                                     String leaseOwnerId,
-                                                     long leaseExpiresAt) {
-            return recordTaskAssignment(
-                    taskId,
-                    peerId,
-                    startedAt,
-                    leaseOwnerId,
-                    leaseExpiresAt,
-                    0,
-                    null
-            );
-        }
-
-        @Override
-        public synchronized boolean markTaskAssigned(String taskId,
-                                                     String peerId,
-                                                     long startedAt,
-                                                     String leaseOwnerId,
-                                                     long leaseExpiresAt,
-                                                     int attemptNumber,
-                                                     String assignmentId) {
-            return recordTaskAssignment(
-                    taskId,
-                    peerId,
-                    startedAt,
-                    leaseOwnerId,
-                    leaseExpiresAt,
-                    attemptNumber,
-                    assignmentId
-            );
-        }
-
-        private boolean recordTaskAssignment(String taskId,
-                                             String peerId,
-                                             long startedAt,
-                                             String leaseOwnerId,
-                                             long leaseExpiresAt,
-                                             int attemptNumber,
-                                             String assignmentId) {
-            events.add("markTaskAssigned:" + taskId + ":" + peerId);
-            if (succeeds("markTaskAssigned")) {
-                lastLeaseOwnerId = leaseOwnerId == null ? "" : leaseOwnerId;
-                lastLeaseExpiresAt = leaseExpiresAt;
-                String jobId = taskJobIds.getOrDefault(taskId, "");
-                Deque<TaskAttemptRecord> attempts = attemptsByJobId.computeIfAbsent(jobId, ignored -> new ArrayDeque<>());
-                int persistedAttemptNumber = attemptNumber > 0
-                        ? attemptNumber
-                        : attemptsForTask(attempts, taskId) + 1;
-                attempts.addLast(new TaskAttemptRecord(
-                        jobId,
-                        taskId,
-                        persistedAttemptNumber,
-                        assignmentId,
-                        peerId,
-                        startedAt,
-                        leaseExpiresAt,
-                        0L,
-                        0L,
-                        TaskAttemptOutcome.RUNNING,
-                        ""
-                ));
-            }
-            taskAssigned.countDown();
-            return succeeds("markTaskAssigned");
-        }
-
-        @Override
-        public synchronized DurableTransitionOutcome commitTaskAssignment(String taskId,
-                                                                           String peerId,
-                                                                           long startedAt,
-                                                                           String leaseOwnerId,
-                                                                           long leaseExpiresAt,
-                                                                           int attemptNumber,
-                                                                           String assignmentId) {
-            if (failTransitionOnce("commitTaskAssignment")) {
-                return DurableTransitionOutcome.STORAGE_FAILURE;
-            }
-            return JobStateStore.super.commitTaskAssignment(
-                    taskId,
-                    peerId,
-                    startedAt,
-                    leaseOwnerId,
-                    leaseExpiresAt,
-                    attemptNumber,
-                    assignmentId
-            );
-        }
-
-        @Override
-        public synchronized boolean markTaskCompleted(String taskId, long completedAt, long durationMs) {
-            events.add("markTaskCompleted:" + taskId);
-            if (succeeds("markTaskCompleted")) {
-                finishAttempt(
-                        taskId,
-                        completedAt,
-                        Math.max(0L, durationMs),
-                        TaskAttemptOutcome.SUCCEEDED,
-                        ""
-                );
-            }
-            return succeeds("markTaskCompleted");
-        }
-
-        @Override
-        public synchronized ResultCommitOutcome commitTaskResult(String taskId,
-                                                                 int attemptNumber,
-                                                                 String assignmentId,
-                                                                 String assignedPeerId,
-                                                                 long completedAt,
-                                                                 long durationMs,
-                                                                 Object resultPayload) {
-            events.add("markTaskCompleted:" + taskId);
-            if (!succeeds("markTaskCompleted")) {
-                return ResultCommitOutcome.STORAGE_FAILURE;
-            }
-            String jobId = taskJobIds.get(taskId);
-            if (jobId == null) {
-                return ResultCommitOutcome.UNKNOWN_TASK;
-            }
-            Deque<TaskAttemptRecord> attempts = attemptsByJobId.get(jobId);
-            if (attempts == null) {
-                return ResultCommitOutcome.STALE_ASSIGNMENT;
-            }
-            for (TaskAttemptRecord attempt : attempts) {
-                if (sameAssignment(attempt, taskId, attemptNumber, assignmentId, assignedPeerId)
-                        && attempt.outcome() == TaskAttemptOutcome.SUCCEEDED) {
-                    return ResultCommitOutcome.DUPLICATE_ALREADY_COMPLETED;
-                }
-            }
-            if (!finishExactAttempt(
-                    attempts,
-                    taskId,
-                    attemptNumber,
-                    assignmentId,
-                    assignedPeerId,
-                    completedAt,
-                    Math.max(0L, durationMs)
-            )) {
-                return ResultCommitOutcome.STALE_ASSIGNMENT;
-            }
-            return ResultCommitOutcome.COMMITTED;
-        }
-
-        @Override
-        public synchronized boolean markTaskRetried(String taskId, int retryCount) {
-            events.add("markTaskRetried:" + taskId + ":" + retryCount);
-            return succeeds("markTaskRetried");
-        }
-
-        @Override
-        public synchronized boolean markTaskRetried(String taskId,
-                                                   int retryCount,
-                                                   TaskAttemptOutcome outcome,
-                                                   String failureReason,
-                                                   long finishedAt) {
-            if (succeeds("markTaskRetried")) {
-                finishAttempt(
-                        taskId,
-                        finishedAt,
-                        0L,
-                        outcome == null ? TaskAttemptOutcome.RETRY_SCHEDULED : outcome,
-                        failureReason
-                );
-            }
-            return markTaskRetried(taskId, retryCount);
-        }
-
-        @Override
-        public synchronized DurableTransitionOutcome extendTaskLease(String taskId,
-                                                                     int attemptNumber,
-                                                                     String assignmentId,
-                                                                     String assignedPeerId,
-                                                                     long leaseExpiresAt) {
-            events.add("extendTaskLease:" + taskId);
-            return succeeds("extendTaskLease")
-                    ? DurableTransitionOutcome.COMMITTED
-                    : DurableTransitionOutcome.STORAGE_FAILURE;
-        }
-
-        @Override
-        public synchronized boolean markTaskFailed(String taskId) {
-            events.add("markTaskFailed:" + taskId);
-            if (succeeds("markTaskFailed")) {
-                finishAttempt(
-                        taskId,
-                        System.currentTimeMillis(),
-                        0L,
-                        TaskAttemptOutcome.TERMINAL_FAILURE,
-                        ""
-                );
-            }
-            return succeeds("markTaskFailed");
-        }
-
-        @Override
-        public synchronized boolean markTaskFailed(String taskId,
-                                                  TaskAttemptOutcome outcome,
-                                                  String failureReason,
-                                                  long finishedAt) {
-            if (succeeds("markTaskFailed")) {
-                finishAttempt(
-                        taskId,
-                        finishedAt,
-                        0L,
-                        outcome == null ? TaskAttemptOutcome.TERMINAL_FAILURE : outcome,
-                        failureReason
-                );
-            }
-            return markTaskFailed(taskId);
-        }
-
-        @Override
-        public synchronized DurableTransitionOutcome commitAssignedTaskFailure(
-                String taskId,
-                int attemptNumber,
-                String assignmentId,
-                String assignedPeerId,
-                int retryCount,
-                TaskAttemptOutcome outcome,
-                String failureReason,
-                long finishedAt) {
-            if (failTransitionOnce("commitAssignedTaskFailure")) {
-                return DurableTransitionOutcome.STORAGE_FAILURE;
-            }
-            return JobStateStore.super.commitAssignedTaskFailure(
-                    taskId,
-                    attemptNumber,
-                    assignmentId,
-                    assignedPeerId,
-                    retryCount,
-                    outcome,
-                    failureReason,
-                    finishedAt
-            );
-        }
-
-        @Override
-        public synchronized boolean markJobCompleted(String jobId) {
-            events.add("markJobCompleted:" + jobId);
-            if (succeeds("markJobCompleted")) {
-                jobCompleted.countDown();
-                return true;
-            }
-            return false;
-        }
-
-        @Override
-        public synchronized boolean markJobCompleted(String jobId, Object resultPayload) {
-            lastCompletedResultPayload = resultPayload;
-            return markJobCompleted(jobId);
-        }
-
-        @Override
-        public synchronized boolean markJobFailed(String jobId) {
-            events.add("markJobFailed:" + jobId);
-            if (succeeds("markJobFailed")) {
-                jobFailed.countDown();
-                return true;
-            }
-            return false;
-        }
-
-        @Override
-        public synchronized DurableTransitionOutcome commitJobCompleted(String jobId,
-                                                                         Object resultPayload,
-                                                                         long completedAt) {
-            if (failTransitionOnce("commitJobCompleted")) {
-                return DurableTransitionOutcome.STORAGE_FAILURE;
-            }
-            return JobStateStore.super.commitJobCompleted(jobId, resultPayload, completedAt);
-        }
-
-        @Override
-        public synchronized DurableTransitionOutcome commitJobFailed(
-                String jobId,
-                Collection<JobStateStore.TaskFailureUpdate> taskFailures,
-                long completedAt) {
-            if (failTransitionOnce("commitJobFailed")) {
-                return DurableTransitionOutcome.STORAGE_FAILURE;
-            }
-            return JobStateStore.super.commitJobFailed(jobId, taskFailures, completedAt);
-        }
-
-        @Override
-        public int markRunningJobsFailedOnStartup(long completedAt) {
-            return 0;
-        }
-
-        @Override
-        public synchronized Optional<JobStateStore.CompletedJobResultState> loadCompletedJobResult(String jobId) {
-            events.add("loadCompletedJobResult:" + jobId);
-            if (completedResult != null && completedResult.jobId().equals(jobId)) {
-                return Optional.of(completedResult);
-            }
-            return Optional.empty();
-        }
-
-        @Override
-        public synchronized List<TaskAttemptRecord> loadTaskAttempts(String jobId) {
-            return List.copyOf(attemptsByJobId.getOrDefault(jobId, new ArrayDeque<>()));
-        }
-
-        boolean awaitTaskAssigned() throws InterruptedException {
-            return taskAssigned.await(2, TimeUnit.SECONDS);
-        }
-
-        boolean awaitJobCompleted() throws InterruptedException {
-            return jobCompleted.await(2, TimeUnit.SECONDS);
-        }
-
-        boolean awaitJobFailed() throws InterruptedException {
-            return jobFailed.await(2, TimeUnit.SECONDS);
-        }
-
-        synchronized List<String> events() {
-            return List.copyOf(events);
-        }
-
-        synchronized String lastRequesterIdentityKey() {
-            return lastRequesterIdentityKey;
-        }
-
-        synchronized Object lastCompletedResultPayload() {
-            return lastCompletedResultPayload;
-        }
-
-        synchronized String lastLeaseOwnerId() {
-            return lastLeaseOwnerId;
-        }
-
-        synchronized long lastLeaseExpiresAt() {
-            return lastLeaseExpiresAt;
-        }
-
-        synchronized void setCompletedResult(JobStateStore.CompletedJobResultState completedResult) {
-            this.completedResult = completedResult;
-        }
-
-        synchronized void addExistingJobId(String jobId) {
-            existingJobIds.add(jobId);
-        }
-
-        synchronized void failNextTransition(String operation) {
-            failOnceTransitions.add(operation);
-        }
-
-        synchronized int transitionAttempts(String operation) {
-            return transitionAttempts.getOrDefault(operation, 0);
-        }
-
-        private boolean failTransitionOnce(String operation) {
-            transitionAttempts.merge(operation, 1, Integer::sum);
-            notifyAll();
-            return failOnceTransitions.remove(operation);
-        }
-
-        private boolean succeeds(String operation) {
-            return !operation.equals(failingOperation);
-        }
-
-        private static int attemptsForTask(Deque<TaskAttemptRecord> attempts, String taskId) {
-            return (int) attempts.stream()
-                    .filter(attempt -> attempt.taskId().equals(taskId))
-                    .count();
-        }
-
-        private void finishAttempt(String taskId,
-                                   long finishedAt,
-                                   long durationMs,
-                                   TaskAttemptOutcome outcome,
-                                   String failureReason) {
-            String jobId = taskJobIds.getOrDefault(taskId, "");
-            Deque<TaskAttemptRecord> attempts = attemptsByJobId.get(jobId);
-            if (attempts == null || attempts.isEmpty()) {
-                return;
-            }
-            List<TaskAttemptRecord> updated = new ArrayList<>();
-            boolean replaced = false;
-            for (TaskAttemptRecord attempt : attempts) {
-                if (!replaced
-                        && attempt.taskId().equals(taskId)
-                        && attempt.outcome() == TaskAttemptOutcome.RUNNING) {
-                    updated.add(new TaskAttemptRecord(
-                            attempt.jobId(),
-                            attempt.taskId(),
-                            attempt.attemptNumber(),
-                            attempt.assignmentId(),
-                            attempt.peerId(),
-                            attempt.startedAt(),
-                            attempt.leaseExpiresAt(),
-                            finishedAt,
-                            durationMs,
-                            outcome,
-                            failureReason == null ? "" : failureReason
-                    ));
-                    replaced = true;
-                } else {
-                    updated.add(attempt);
-                }
-            }
-            attempts.clear();
-            attempts.addAll(updated);
-        }
-
-        private static boolean finishExactAttempt(Deque<TaskAttemptRecord> attempts,
-                                                  String taskId,
-                                                  int attemptNumber,
-                                                  String assignmentId,
-                                                  String assignedPeerId,
-                                                  long finishedAt,
-                                                  long durationMs) {
-            List<TaskAttemptRecord> updated = new ArrayList<>();
-            boolean replaced = false;
-            for (TaskAttemptRecord attempt : attempts) {
-                if (!replaced
-                        && sameAssignment(attempt, taskId, attemptNumber, assignmentId, assignedPeerId)
-                        && attempt.outcome() == TaskAttemptOutcome.RUNNING) {
-                    updated.add(new TaskAttemptRecord(
-                            attempt.jobId(),
-                            attempt.taskId(),
-                            attempt.attemptNumber(),
-                            attempt.assignmentId(),
-                            attempt.peerId(),
-                            attempt.startedAt(),
-                            attempt.leaseExpiresAt(),
-                            finishedAt,
-                            durationMs,
-                            TaskAttemptOutcome.SUCCEEDED,
-                            ""
-                    ));
-                    replaced = true;
-                } else {
-                    updated.add(attempt);
-                }
-            }
-            if (replaced) {
-                attempts.clear();
-                attempts.addAll(updated);
-            }
-            return replaced;
-        }
-
-        private static boolean sameAssignment(TaskAttemptRecord attempt,
-                                              String taskId,
-                                              int attemptNumber,
-                                              String assignmentId,
-                                              String assignedPeerId) {
-            return attempt.taskId().equals(taskId)
-                    && attempt.attemptNumber() == attemptNumber
-                    && java.util.Objects.equals(attempt.assignmentId(), assignmentId)
-                    && attempt.peerId().equals(assignedPeerId);
-        }
-
-        private boolean awaitEvent(String expected) throws InterruptedException {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-            while (System.nanoTime() < deadline) {
-                synchronized (this) {
-                    if (events.contains(expected)) {
-                        return true;
-                    }
-                }
-                Thread.sleep(10);
-            }
-            synchronized (this) {
-                return events.contains(expected);
-            }
-        }
-    }
-
+    /** The in-memory store with an outbox. */
     private static class OutboxRecordingJobStateStore
-            extends RecordingJobStateStore
+            extends InMemoryJobStateStore
             implements BrokerOutboxStore {
         private final List<OutboxRecord> outboxRecords = new ArrayList<>();
         private final List<Long> failedOutboxIds = new ArrayList<>();
@@ -3187,14 +2613,7 @@ class TaskSchedulerPersistenceTest {
         private int pendingOutboxCountReads;
 
         @Override
-        public synchronized Optional<OutboxRecord> enqueueBrokerOutbox(OutboxMessage message) {
-            OutboxRecord record = new OutboxRecord(nextOutboxId++, message, System.currentTimeMillis(), 0, 0L, "");
-            outboxRecords.add(record);
-            return Optional.of(record);
-        }
-
-        @Override
-        public synchronized Optional<CommittedTaskAssignment> createTaskAssignmentAndEnqueueBrokerOutbox(
+        public synchronized TaskAssignmentCommit commitTaskAssignmentAndEnqueueBrokerOutbox(
                 String taskId,
                 String peerId,
                 long startedAt,
@@ -3202,6 +2621,12 @@ class TaskSchedulerPersistenceTest {
                 long leaseExpiresAt,
                 String assignmentId,
                 OutboxMessage messageTemplate) {
+            assignmentOutboxAttempts++;
+            notifyAll();
+            if (failNextAssignmentOutbox) {
+                failNextAssignmentOutbox = false;
+                return new TaskAssignmentCommit(DurableTransitionOutcome.STORAGE_FAILURE, null);
+            }
             int attemptNumber = (int) outboxRecords.stream()
                     .map(OutboxRecord::message)
                     .map(OutboxMessage::message)
@@ -3228,7 +2653,7 @@ class TaskSchedulerPersistenceTest {
                     messageTemplate.fromNodeId(),
                     message
             );
-            if (!markTaskAssigned(
+            if (!recordAssignment(
                     taskId,
                     peerId,
                     startedAt,
@@ -3237,7 +2662,7 @@ class TaskSchedulerPersistenceTest {
                     attemptNumber,
                     identity.assignmentId()
             )) {
-                return Optional.empty();
+                return new TaskAssignmentCommit(DurableTransitionOutcome.STORAGE_FAILURE, null);
             }
             OutboxRecord record = new OutboxRecord(
                     nextOutboxId++,
@@ -3248,61 +2673,10 @@ class TaskSchedulerPersistenceTest {
                     ""
             );
             outboxRecords.add(record);
-            return Optional.of(new CommittedTaskAssignment(identity, record));
-        }
-
-        @Override
-        public synchronized TaskAssignmentCommit commitTaskAssignmentAndEnqueueBrokerOutbox(
-                String taskId,
-                String peerId,
-                long startedAt,
-                String leaseOwnerId,
-                long leaseExpiresAt,
-                String assignmentId,
-            OutboxMessage messageTemplate) {
-            assignmentOutboxAttempts++;
-            notifyAll();
-            if (failNextAssignmentOutbox) {
-                failNextAssignmentOutbox = false;
-                return new TaskAssignmentCommit(DurableTransitionOutcome.STORAGE_FAILURE, null);
-            }
-            return BrokerOutboxStore.super.commitTaskAssignmentAndEnqueueBrokerOutbox(
-                    taskId,
-                    peerId,
-                    startedAt,
-                    leaseOwnerId,
-                    leaseExpiresAt,
-                    assignmentId,
-                    messageTemplate
+            return new TaskAssignmentCommit(
+                    DurableTransitionOutcome.COMMITTED,
+                    new CommittedTaskAssignment(identity, record)
             );
-        }
-
-        @Override
-        public synchronized Optional<OutboxRecord> markJobCompletedAndEnqueueBrokerOutbox(String jobId,
-                                                                                         Object resultPayload,
-                                                                                         OutboxMessage message) {
-            if (!markJobCompleted(jobId, resultPayload)) {
-                return Optional.empty();
-            }
-            return enqueueBrokerOutbox(message);
-        }
-
-        @Override
-        public synchronized Optional<OutboxRecord> markJobFailedAndEnqueueBrokerOutbox(String jobId,
-                                                                                      Collection<BrokerOutboxStore.TaskFailureUpdate> taskFailures,
-                                                                                      OutboxMessage message) {
-            Collection<BrokerOutboxStore.TaskFailureUpdate> updates = taskFailures == null
-                    ? List.of()
-                    : taskFailures;
-            for (BrokerOutboxStore.TaskFailureUpdate update : updates) {
-                if (!markTaskFailed(update.taskId(), update.outcome(), update.failureReason(), update.finishedAt())) {
-                    return Optional.empty();
-                }
-            }
-            if (!markJobFailed(jobId)) {
-                return Optional.empty();
-            }
-            return enqueueBrokerOutbox(message);
         }
 
         @Override
@@ -3310,17 +2684,10 @@ class TaskSchedulerPersistenceTest {
                 String jobId,
                 Object resultPayload,
                 OutboxMessage message) {
-            finalOutboxAttempts++;
-            notifyAll();
-            if (failNextFinalOutbox) {
-                failNextFinalOutbox = false;
+            if (failFinalOutboxOnce() || !recordJobCompleted(jobId, resultPayload)) {
                 return new OutboxCommit(DurableTransitionOutcome.STORAGE_FAILURE, null);
             }
-            return BrokerOutboxStore.super.commitJobCompletedAndEnqueueBrokerOutbox(
-                    jobId,
-                    resultPayload,
-                    message
-            );
+            return new OutboxCommit(DurableTransitionOutcome.COMMITTED, addOutboxRecord(message));
         }
 
         @Override
@@ -3328,17 +2695,38 @@ class TaskSchedulerPersistenceTest {
                 String jobId,
                 Collection<BrokerOutboxStore.TaskFailureUpdate> taskFailures,
                 OutboxMessage message) {
-            finalOutboxAttempts++;
-            notifyAll();
-            if (failNextFinalOutbox) {
-                failNextFinalOutbox = false;
+            if (failFinalOutboxOnce()) {
                 return new OutboxCommit(DurableTransitionOutcome.STORAGE_FAILURE, null);
             }
-            return BrokerOutboxStore.super.commitJobFailedAndEnqueueBrokerOutbox(
-                    jobId,
-                    taskFailures,
-                    message
-            );
+            for (BrokerOutboxStore.TaskFailureUpdate failure : taskFailures) {
+                if (!recordTaskFailed(
+                        failure.taskId(),
+                        failure.outcome(),
+                        failure.failureReason(),
+                        failure.finishedAt()
+                )) {
+                    return new OutboxCommit(DurableTransitionOutcome.STORAGE_FAILURE, null);
+                }
+            }
+            if (!recordJobFailed(jobId)) {
+                return new OutboxCommit(DurableTransitionOutcome.STORAGE_FAILURE, null);
+            }
+            return new OutboxCommit(DurableTransitionOutcome.COMMITTED, addOutboxRecord(message));
+        }
+
+        private boolean failFinalOutboxOnce() {
+            finalOutboxAttempts++;
+            notifyAll();
+            boolean fail = failNextFinalOutbox;
+            failNextFinalOutbox = false;
+            return fail;
+        }
+
+        private synchronized OutboxRecord addOutboxRecord(OutboxMessage message) {
+            OutboxRecord record =
+                    new OutboxRecord(nextOutboxId++, message, System.currentTimeMillis(), 0, 0L, "");
+            outboxRecords.add(record);
+            return record;
         }
 
         @Override
@@ -3361,6 +2749,11 @@ class TaskSchedulerPersistenceTest {
             return PendingOutboxCount.counted(outboxRecords.stream()
                     .filter(record -> !publishedOutboxIds.contains(record.outboxId()))
                     .count());
+        }
+
+        @Override
+        public PendingOutboxMetrics observePendingBrokerOutbox() {
+            throw new UnsupportedOperationException("observePendingBrokerOutbox");
         }
 
         @Override

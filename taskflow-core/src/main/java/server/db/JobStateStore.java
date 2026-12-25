@@ -4,6 +4,13 @@ import java.util.List;
 import java.util.Collection;
 import java.util.Optional;
 
+/**
+ * Durable job and task state of one coordinator.
+ *
+ * <p>Each change of state is decided inside the store's own transaction, and the
+ * caller learns what happened. No method has a default body, so a store that
+ * leaves out a check does not compile.</p>
+ */
 public interface JobStateStore {
     /**
      * Typed disposition for a client-supplied job idempotency key.
@@ -280,151 +287,40 @@ public interface JobStateStore {
         }
     }
 
-    boolean insertJobWithTasks(String jobId,
-                               String taskType,
-                               String requesterId,
-                               int fileCount,
-                               Collection<String> taskIds);
-
-    default boolean insertJobWithTasks(String jobId,
-                                       String taskType,
-                                       String requesterId,
-                                       String parameter,
-                                       Collection<TaskStartupState> tasks) {
-        return insertJobWithTasks(
-                jobId,
-                taskType,
-                requesterId,
-                "",
-                parameter,
-                tasks
-        );
-    }
-
-    default boolean insertJobWithTasks(String jobId,
-                                       String taskType,
-                                       String requesterId,
-                                       String requesterTokenHash,
-                                       String parameter,
-                                       Collection<TaskStartupState> tasks) {
-        return insertJobWithTasks(
-                jobId,
-                taskType,
-                requesterId,
-                requesterTokenHash,
-                "",
-                parameter,
-                tasks
-        );
-    }
-
-    default boolean insertJobWithTasks(String jobId,
-                                       String taskType,
-                                       String requesterId,
-                                       String requesterTokenHash,
-                                       String requesterIdentityKey,
-                                       String parameter,
-                                       Collection<TaskStartupState> tasks) {
-        return insertJobWithTasks(
-                jobId,
-                taskType,
-                requesterId,
-                tasks.size(),
-                tasks.stream().map(TaskStartupState::taskId).toList()
-        );
-    }
-
     /**
      * Classifies an existing idempotency key without mutating durable state.
      * Persistent implementations compare the complete requester-owner tuple
      * before comparing the canonical request hash.
      */
-    default JobSubmissionDecision inspectJobSubmission(String jobId,
-                                                        String requesterTokenHash,
-                                                        String requesterIdentityKey,
-                                                        String requestHash) {
-        return hasJob(jobId)
-                ? new JobSubmissionDecision(JobSubmissionOutcome.LEGACY_CONFLICT, "", "")
-                : JobSubmissionDecision.newSubmission();
-    }
+    JobSubmissionDecision inspectJobSubmission(String jobId,
+                                               String requesterTokenHash,
+                                               String requesterIdentityKey,
+                                               String requestHash);
 
     /**
      * Atomically creates a job and all initial tasks or returns the typed
      * disposition of the already-committed idempotency key.
      */
-    default JobSubmissionDecision commitJobSubmission(String jobId,
-                                                       String taskType,
-                                                       String requesterId,
-                                                       String requesterTokenHash,
-                                                       String requesterIdentityKey,
-                                                       String requestHash,
-                                                       String parameter,
-                                                       Collection<TaskStartupState> tasks) {
-        return insertJobWithTasks(
-                jobId,
-                taskType,
-                requesterId,
-                requesterTokenHash,
-                requesterIdentityKey,
-                parameter,
-                tasks
-        ) ? JobSubmissionDecision.committed(taskType) : JobSubmissionDecision.storageFailure();
-    }
+    JobSubmissionDecision commitJobSubmission(String jobId,
+                                              String taskType,
+                                              String requesterId,
+                                              String requesterTokenHash,
+                                              String requesterIdentityKey,
+                                              String requestHash,
+                                              String parameter,
+                                              Collection<TaskStartupState> tasks);
 
-    boolean insertJob(String jobId, String taskType, String requesterId, int fileCount);
-
-    boolean insertTask(String taskId, String jobId);
-
-    default boolean hasJob(String jobId) {
-        return false;
-    }
-
-    boolean markTaskAssigned(String taskId, String peerId, long startedAt);
-
-    default boolean markTaskAssigned(String taskId,
-                                     String peerId,
-                                     long startedAt,
-                                     String leaseOwnerId,
-                                     long leaseExpiresAt) {
-        return markTaskAssigned(taskId, peerId, startedAt);
-    }
-
-    default boolean markTaskAssigned(String taskId,
-                                     String peerId,
-                                     long startedAt,
-                                     String leaseOwnerId,
-                                     long leaseExpiresAt,
-                                     int attemptNumber,
-                                     String assignmentId) {
-        return markTaskAssigned(taskId, peerId, startedAt, leaseOwnerId, leaseExpiresAt);
-    }
-
-    default DurableTransitionOutcome commitTaskAssignment(String taskId,
-                                                           String peerId,
-                                                           long startedAt,
-                                                           String leaseOwnerId,
-                                                           long leaseExpiresAt,
-                                                           int attemptNumber,
-                                                           String assignmentId) {
-        return markTaskAssigned(
-                taskId,
-                peerId,
-                startedAt,
-                leaseOwnerId,
-                leaseExpiresAt,
-                attemptNumber,
-                assignmentId
-        ) ? DurableTransitionOutcome.COMMITTED : DurableTransitionOutcome.STORAGE_FAILURE;
-    }
-
-    boolean markTaskCompleted(String taskId, long completedAt, long durationMs);
-
-    default boolean markTaskCompleted(String taskId,
-                                      long completedAt,
-                                      long durationMs,
-                                      Object resultPayload) {
-        return markTaskCompleted(taskId, completedAt, durationMs);
-    }
+    /**
+     * Assigns one pending task to one executor under a new assignment
+     * generation and opens its attempt record in the same transaction.
+     */
+    DurableTransitionOutcome commitTaskAssignment(String taskId,
+                                                  String peerId,
+                                                  long startedAt,
+                                                  String leaseOwnerId,
+                                                  long leaseExpiresAt,
+                                                  int attemptNumber,
+                                                  String assignmentId);
 
     /**
      * Conditionally commits a successful result for one exact assignment
@@ -434,57 +330,27 @@ public interface JobStateStore {
      * replayable job-finalization intent before returning {@link
      * ResultCommitOutcome#COMMITTED}.
      */
-    default ResultCommitOutcome commitTaskResult(String taskId,
-                                                 int attemptNumber,
-                                                 String assignmentId,
-                                                 String assignedPeerId,
-                                                 long completedAt,
-                                                 long durationMs,
-                                                 Object resultPayload) {
-        return markTaskCompleted(taskId, completedAt, durationMs, resultPayload)
-                ? ResultCommitOutcome.COMMITTED
-                : ResultCommitOutcome.STORAGE_FAILURE;
-    }
-
-    boolean markTaskRetried(String taskId, int retryCount);
-
-    default boolean markTaskRetried(String taskId,
-                                    int retryCount,
-                                    TaskAttemptOutcome outcome,
-                                    String failureReason,
-                                    long finishedAt) {
-        return markTaskRetried(taskId, retryCount);
-    }
-
-    boolean markTaskFailed(String taskId);
-
-    default boolean markTaskFailed(String taskId,
-                                   TaskAttemptOutcome outcome,
-                                   String failureReason,
-                                   long finishedAt) {
-        return markTaskFailed(taskId);
-    }
+    ResultCommitOutcome commitTaskResult(String taskId,
+                                         int attemptNumber,
+                                         String assignmentId,
+                                         String assignedPeerId,
+                                         long completedAt,
+                                         long durationMs,
+                                         Object resultPayload);
 
     /**
      * Conditionally closes one exact running assignment as retryable or
      * terminal. Implementations with durable assignment identity must fence
      * the write by the complete generation tuple.
      */
-    default DurableTransitionOutcome commitAssignedTaskFailure(String taskId,
-                                                                int attemptNumber,
-                                                                String assignmentId,
-                                                                String assignedPeerId,
-                                                                int retryCount,
-                                                                TaskAttemptOutcome outcome,
-                                                                String failureReason,
-                                                                long finishedAt) {
-        boolean committed = outcome == TaskAttemptOutcome.TERMINAL_FAILURE
-                ? markTaskFailed(taskId, outcome, failureReason, finishedAt)
-                : markTaskRetried(taskId, retryCount, outcome, failureReason, finishedAt);
-        return committed
-                ? DurableTransitionOutcome.COMMITTED
-                : DurableTransitionOutcome.STORAGE_FAILURE;
-    }
+    DurableTransitionOutcome commitAssignedTaskFailure(String taskId,
+                                                       int attemptNumber,
+                                                       String assignmentId,
+                                                       String assignedPeerId,
+                                                       int retryCount,
+                                                       TaskAttemptOutcome outcome,
+                                                       String failureReason,
+                                                       long finishedAt);
 
     /**
      * Moves the lease of one exact running assignment to a later time, in the
@@ -499,42 +365,19 @@ public interface JobStateStore {
                                              String assignedPeerId,
                                              long leaseExpiresAt);
 
-    boolean markJobCompleted(String jobId);
+    /**
+     * Ends a job as completed and stores its final result with that state.
+     */
+    DurableTransitionOutcome commitJobCompleted(String jobId,
+                                                Object resultPayload,
+                                                long completedAt);
 
-    default boolean markJobCompleted(String jobId, Object resultPayload) {
-        return markJobCompleted(jobId);
-    }
-
-    boolean markJobFailed(String jobId);
-
-    default DurableTransitionOutcome commitJobCompleted(String jobId,
-                                                         Object resultPayload,
-                                                         long completedAt) {
-        return markJobCompleted(jobId, resultPayload)
-                ? DurableTransitionOutcome.COMMITTED
-                : DurableTransitionOutcome.STORAGE_FAILURE;
-    }
-
-    default DurableTransitionOutcome commitJobFailed(String jobId,
-                                                      Collection<TaskFailureUpdate> taskFailures,
-                                                      long completedAt) {
-        Collection<TaskFailureUpdate> failures = taskFailures == null ? List.of() : taskFailures;
-        for (TaskFailureUpdate failure : failures) {
-            if (!markTaskFailed(
-                    failure.taskId(),
-                    failure.outcome(),
-                    failure.failureReason(),
-                    failure.finishedAt()
-            )) {
-                return DurableTransitionOutcome.STORAGE_FAILURE;
-            }
-        }
-        return markJobFailed(jobId)
-                ? DurableTransitionOutcome.COMMITTED
-                : DurableTransitionOutcome.STORAGE_FAILURE;
-    }
-
-    int markRunningJobsFailedOnStartup(long completedAt);
+    /**
+     * Ends a job as failed together with every listed task and its attempt.
+     */
+    DurableTransitionOutcome commitJobFailed(String jobId,
+                                             Collection<TaskFailureUpdate> taskFailures,
+                                             long completedAt);
 
     /**
      * Loads resumable nonterminal jobs. Implementations with a durable
@@ -542,37 +385,31 @@ public interface JobStateStore {
      * committed task results are ready for terminal aggregation. A store that
      * cannot read every job and task returns a storage failure, never a part.
      */
-    default RecoveryLoadResult loadRunningJobsForResume() {
-        return RecoveryLoadResult.storageFailure();
-    }
+    RecoveryLoadResult loadRunningJobsForResume();
 
-    default Optional<CompletedJobResultState> loadCompletedJobResult(String jobId) {
-        return Optional.empty();
-    }
+    Optional<CompletedJobResultState> loadCompletedJobResult(String jobId);
 
-    default List<TaskAttemptRecord> loadTaskAttempts(String jobId) {
-        return List.of();
-    }
+    List<TaskAttemptRecord> loadTaskAttempts(String jobId);
 
-    default boolean resetTaskForResume(String taskId) {
-        return true;
-    }
+    /**
+     * Returns an unfinished task to the pending state and closes its running
+     * attempt. The stored attempt number becomes at least
+     * {@code lastAssignmentAttemptNumber}, so the next assignment is newer than
+     * every earlier one.
+     */
+    boolean resetTaskForResume(String taskId, int lastAssignmentAttemptNumber);
 
-    default boolean resetTaskForResume(String taskId, int lastAssignmentAttemptNumber) {
-        return resetTaskForResume(taskId);
-    }
+    /**
+     * Does the same as {@link #resetTaskForResume(String, int)}, but only for an
+     * assigned task whose lease had ended by {@code releasedAt}.
+     */
+    boolean releaseExpiredTaskLeaseForResume(String taskId,
+                                             long releasedAt,
+                                             int lastAssignmentAttemptNumber);
 
-    default boolean releaseExpiredTaskLeaseForResume(String taskId, long releasedAt) {
-        return resetTaskForResume(taskId);
-    }
-
-    default boolean releaseExpiredTaskLeaseForResume(String taskId,
-                                                     long releasedAt,
-                                                     int lastAssignmentAttemptNumber) {
-        return releaseExpiredTaskLeaseForResume(taskId, releasedAt);
-    }
-
-    default boolean markRunningJobFailedOnStartup(String jobId, long completedAt) {
-        return markJobFailed(jobId);
-    }
+    /**
+     * Fails one unfinished job that cannot be resumed after a restart, together
+     * with its open tasks and running attempts.
+     */
+    boolean markRunningJobFailedOnStartup(String jobId, long completedAt);
 }

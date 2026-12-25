@@ -231,7 +231,7 @@ class HistoryRetentionTest {
 
     private String assign(String jobId, long startedAt) {
         String assignmentId = UUID.nameUUIDFromBytes(jobId.getBytes()).toString();
-        assertTrue(db.markTaskAssigned(
+        assertEquals(DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                 taskId(jobId), "executor", startedAt, "lease", startedAt + 100L, 1, assignmentId));
         return assignmentId;
     }

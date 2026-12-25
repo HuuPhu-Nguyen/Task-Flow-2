@@ -229,18 +229,19 @@ class JobFinalizationCrashTest {
     }
 
     private static void insertJobWithTwoTasks(DatabaseManager db) {
-        assertTrue(db.insertJobWithTasks(
+        assertEquals(JobStateStore.JobSubmissionOutcome.COMMITTED, db.commitJobSubmission(
                 JOB_ID,
                 TASK_TYPE,
                 REQUESTER_ID,
                 RequesterTokens.hashToken("requester-token"),
                 "",
+                "v1:" + JOB_ID,
                 "",
                 List.of(
                         new JobStateStore.TaskStartupState(taskId(0), "payload-0"),
                         new JobStateStore.TaskStartupState(taskId(1), "payload-1")
                 )
-        ));
+        ).outcome());
     }
 
     private static CoordinatorStartupRecovery.RecoveryResult recover(DatabaseManager db) {

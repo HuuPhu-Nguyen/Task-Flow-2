@@ -6,7 +6,6 @@ import protocol.JobSubmitMessage;
 import protocol.PongMessage;
 import protocol.TaskAssignMessage;
 import protocol.TaskResultMessage;
-import server.db.JobStateStore;
 import server.model.MessageEnvelope;
 import server.registry.InMemoryPeerRegistry;
 import server.registry.PeerInfo;
@@ -14,13 +13,11 @@ import server.registry.PeerInfo;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryMXBean;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -84,7 +81,7 @@ class SchedulerOverloadTest {
                 List.of(TestTaskPlugin.TASK_TYPE)
         ));
         RecordingOutput output = new RecordingOutput();
-        CountingStore store = new CountingStore();
+        InMemoryJobStateStore store = new InMemoryJobStateStore();
         TaskScheduler scheduler = new TaskScheduler(mailbox, registry, store, output, config);
         Thread schedulerThread = new Thread(scheduler, "scheduler-overload-recovery-test");
         schedulerThread.start();
@@ -114,7 +111,7 @@ class SchedulerOverloadTest {
             TaskAssignMessage recoveredAssignment = output.awaitAssignment();
             assertNotNull(recoveredAssignment);
             assertEquals("accepted-after-pressure", recoveredAssignment.getJobId());
-            assertEquals(2L, store.durableCommits(),
+            assertEquals(2L, store.submissionCommits(),
                     "The rejected candidate must not produce a durable commit.");
             assertTrue(schedulerThread.isAlive(),
                     "Automatic recovery must not require a scheduler restart.");
@@ -122,7 +119,7 @@ class SchedulerOverloadTest {
                 System.out.printf(
                         "overload_recovery durable_commits=%d typed_rejections=1 "
                                 + "final_new_job_accepted=true restart_count=0%n",
-                        store.durableCommits()
+                        store.submissionCommits()
                 );
             }
         } finally {
@@ -400,101 +397,6 @@ class SchedulerOverloadTest {
 
         private JobResultMessage awaitResult() throws InterruptedException {
             return results.poll(2L, TimeUnit.SECONDS);
-        }
-    }
-
-    private static final class CountingStore implements JobStateStore {
-        private final AtomicLong durableCommits = new AtomicLong();
-
-        @Override
-        public JobSubmissionDecision inspectJobSubmission(
-                String jobId,
-                String requesterTokenHash,
-                String requesterIdentityKey,
-                String requestHash) {
-            return JobSubmissionDecision.newSubmission();
-        }
-
-        @Override
-        public JobSubmissionDecision commitJobSubmission(
-                String jobId,
-                String taskType,
-                String requesterId,
-                String requesterTokenHash,
-                String requesterIdentityKey,
-                String requestHash,
-                String parameter,
-                Collection<TaskStartupState> tasks) {
-            durableCommits.incrementAndGet();
-            return JobSubmissionDecision.committed(taskType);
-        }
-
-        @Override
-        public boolean insertJobWithTasks(
-                String jobId,
-                String taskType,
-                String requesterId,
-                int fileCount,
-                Collection<String> taskIds) {
-            return true;
-        }
-
-        @Override
-        public boolean insertJob(String jobId, String taskType, String requesterId, int fileCount) {
-            return true;
-        }
-
-        @Override
-        public boolean insertTask(String taskId, String jobId) {
-            return true;
-        }
-
-        @Override
-        public boolean markTaskAssigned(String taskId, String peerId, long startedAt) {
-            return true;
-        }
-
-        @Override
-        public boolean markTaskCompleted(String taskId, long completedAt, long durationMs) {
-            return true;
-        }
-
-        @Override
-        public boolean markTaskRetried(String taskId, int retryCount) {
-            return true;
-        }
-
-        @Override
-        public DurableTransitionOutcome extendTaskLease(String taskId,
-                                                        int attemptNumber,
-                                                        String assignmentId,
-                                                        String assignedPeerId,
-                                                        long leaseExpiresAt) {
-            return DurableTransitionOutcome.STORAGE_FAILURE;
-        }
-
-        @Override
-        public boolean markTaskFailed(String taskId) {
-            return true;
-        }
-
-        @Override
-        public boolean markJobCompleted(String jobId) {
-            return true;
-        }
-
-        @Override
-        public boolean markJobFailed(String jobId) {
-            return true;
-        }
-
-        @Override
-        public int markRunningJobsFailedOnStartup(long completedAt) {
-            return 0;
-        }
-
-        private long durableCommits() {
-            return durableCommits.get();
         }
     }
 }

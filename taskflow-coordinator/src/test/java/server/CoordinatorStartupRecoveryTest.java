@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,36 +33,6 @@ class CoordinatorStartupRecoveryTest {
 
     @TempDir
     Path tempDir;
-
-    @Test
-    void reconcilesAbandonedJobsUsingProvidedCompletionTimestamp() {
-        RecordingStore store = new RecordingStore(2);
-
-        assertTrue(CoordinatorStartupRecovery.reconcileAbandonedJobs(store, 123L));
-
-        assertEquals(123L, store.completedAt());
-        assertEquals(1, store.reconciliationCalls());
-    }
-
-    @Test
-    void succeedsWhenNoRunningJobsNeedReconciliation() {
-        RecordingStore store = new RecordingStore(0);
-
-        assertTrue(CoordinatorStartupRecovery.reconcileAbandonedJobs(store, 456L));
-
-        assertEquals(456L, store.completedAt());
-        assertEquals(1, store.reconciliationCalls());
-    }
-
-    @Test
-    void reportsFailureWhenStateStoreCannotReconcile() {
-        RecordingStore store = new RecordingStore(-1);
-
-        assertFalse(CoordinatorStartupRecovery.reconcileAbandonedJobs(store, 789L));
-
-        assertEquals(789L, store.completedAt());
-        assertEquals(1, store.reconciliationCalls());
-    }
 
     @Test
     void resumesRunningJobsWithPersistedPendingPayloads() {
@@ -264,20 +235,15 @@ class CoordinatorStartupRecoveryTest {
         String jobId = "job-v9-legacy-assignment";
         String taskId = "task-job-v9-legacy-assignment-0";
         try (DatabaseManager current = new DatabaseManager(dbPath.toString())) {
-            assertTrue(current.insertJobWithTasks(
-                    jobId,
-                    "RABBITMQ_TEST_TASK",
-                    "requester-1",
-                    TOKEN_HASH,
-                    "",
-                    List.of(new JobStateStore.TaskStartupState(taskId, "payload"))
-            ));
-            assertTrue(current.markTaskAssigned(
+            submitJob(current, jobId, taskId);
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, current.commitTaskAssignment(
                     taskId,
                     "peer-legacy",
                     100L,
                     "COORDINATOR_old",
-                    900L
+                    900L,
+                    1,
+                    ASSIGNMENT_ID
             ));
         }
         downgradeAssignmentIdentitySchemaToVersion9(dbPath);
@@ -362,15 +328,8 @@ class CoordinatorStartupRecoveryTest {
         String taskId = "task-job-generation-restart-0";
 
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            assertTrue(db.insertJobWithTasks(
-                    jobId,
-                    "RABBITMQ_TEST_TASK",
-                    "requester-1",
-                    TOKEN_HASH,
-                    "",
-                    List.of(new JobStateStore.TaskStartupState(taskId, "payload"))
-            ));
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, jobId, taskId);
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     taskId,
                     "peer-old",
                     100L,
@@ -419,7 +378,7 @@ class CoordinatorStartupRecoveryTest {
             assertTrue(task.markAssigned("peer-new", 400L, "COORDINATOR_new", 900L));
             replacement = task.getAssignmentIdentity().orElseThrow();
             assertEquals(8, replacement.attemptNumber());
-            assertTrue(reopened.markTaskAssigned(
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, reopened.commitTaskAssignment(
                     taskId,
                     replacement.workerId(),
                     400L,
@@ -544,93 +503,23 @@ class CoordinatorStartupRecoveryTest {
         assertEquals(List.of(), store.failedJobs());
     }
 
+    private static void submitJob(DatabaseManager db, String jobId, String taskId) {
+        assertEquals(JobStateStore.JobSubmissionOutcome.COMMITTED, db.commitJobSubmission(
+                jobId,
+                "RABBITMQ_TEST_TASK",
+                "requester-1",
+                TOKEN_HASH,
+                "",
+                "v1:" + jobId,
+                "",
+                List.of(new JobStateStore.TaskStartupState(taskId, "payload"))
+        ).outcome());
+    }
+
     private static List<JobStateStore.ResumableJobState> loadedJobs(JobStateStore store) {
         JobStateStore.RecoveryLoadResult load = store.loadRunningJobsForResume();
         assertTrue(load.loaded());
         return load.jobs();
-    }
-
-    private static class RecordingStore implements JobStateStore {
-        private final int reconciliationResult;
-        private long completedAt;
-        private int reconciliationCalls;
-
-        private RecordingStore(int reconciliationResult) {
-            this.reconciliationResult = reconciliationResult;
-        }
-
-        @Override
-        public boolean insertJobWithTasks(String jobId,
-                                          String taskType,
-                                          String requesterId,
-                                          int fileCount,
-                                          Collection<String> taskIds) {
-            return false;
-        }
-
-        @Override
-        public boolean insertJob(String jobId, String taskType, String requesterId, int fileCount) {
-            return false;
-        }
-
-        @Override
-        public boolean insertTask(String taskId, String jobId) {
-            return false;
-        }
-
-        @Override
-        public boolean markTaskAssigned(String taskId, String peerId, long startedAt) {
-            return false;
-        }
-
-        @Override
-        public boolean markTaskCompleted(String taskId, long completedAt, long durationMs) {
-            return false;
-        }
-
-        @Override
-        public boolean markTaskRetried(String taskId, int retryCount) {
-            return false;
-        }
-
-        @Override
-        public DurableTransitionOutcome extendTaskLease(String taskId,
-                                                        int attemptNumber,
-                                                        String assignmentId,
-                                                        String assignedPeerId,
-                                                        long leaseExpiresAt) {
-            return DurableTransitionOutcome.STORAGE_FAILURE;
-        }
-
-        @Override
-        public boolean markTaskFailed(String taskId) {
-            return false;
-        }
-
-        @Override
-        public boolean markJobCompleted(String jobId) {
-            return false;
-        }
-
-        @Override
-        public boolean markJobFailed(String jobId) {
-            return false;
-        }
-
-        @Override
-        public int markRunningJobsFailedOnStartup(long completedAt) {
-            this.completedAt = completedAt;
-            reconciliationCalls++;
-            return reconciliationResult;
-        }
-
-        private long completedAt() {
-            return completedAt;
-        }
-
-        private int reconciliationCalls() {
-            return reconciliationCalls;
-        }
     }
 
     private static void downgradeAssignmentIdentitySchemaToVersion9(Path dbPath) throws Exception {
@@ -644,7 +533,7 @@ class CoordinatorStartupRecoveryTest {
         }
     }
 
-    private static class ResumeStore implements JobStateStore {
+    private static final class ResumeStore extends RefusingStore {
         private final RecoveryLoadResult recoveryLoad;
         private final List<TaskAttemptRecord> taskAttempts;
         private final List<String> resetTasks = new ArrayList<>();
@@ -667,69 +556,6 @@ class CoordinatorStartupRecoveryTest {
         }
 
         @Override
-        public boolean insertJobWithTasks(String jobId,
-                                          String taskType,
-                                          String requesterId,
-                                          int fileCount,
-                                          Collection<String> taskIds) {
-            return false;
-        }
-
-        @Override
-        public boolean insertJob(String jobId, String taskType, String requesterId, int fileCount) {
-            return false;
-        }
-
-        @Override
-        public boolean insertTask(String taskId, String jobId) {
-            return false;
-        }
-
-        @Override
-        public boolean markTaskAssigned(String taskId, String peerId, long startedAt) {
-            return false;
-        }
-
-        @Override
-        public boolean markTaskCompleted(String taskId, long completedAt, long durationMs) {
-            return false;
-        }
-
-        @Override
-        public boolean markTaskRetried(String taskId, int retryCount) {
-            return false;
-        }
-
-        @Override
-        public DurableTransitionOutcome extendTaskLease(String taskId,
-                                                        int attemptNumber,
-                                                        String assignmentId,
-                                                        String assignedPeerId,
-                                                        long leaseExpiresAt) {
-            return DurableTransitionOutcome.STORAGE_FAILURE;
-        }
-
-        @Override
-        public boolean markTaskFailed(String taskId) {
-            return false;
-        }
-
-        @Override
-        public boolean markJobCompleted(String jobId) {
-            return false;
-        }
-
-        @Override
-        public boolean markJobFailed(String jobId) {
-            return false;
-        }
-
-        @Override
-        public int markRunningJobsFailedOnStartup(long completedAt) {
-            return 0;
-        }
-
-        @Override
         public RecoveryLoadResult loadRunningJobsForResume() {
             return recoveryLoad;
         }
@@ -742,13 +568,15 @@ class CoordinatorStartupRecoveryTest {
         }
 
         @Override
-        public boolean resetTaskForResume(String taskId) {
+        public boolean resetTaskForResume(String taskId, int lastAssignmentAttemptNumber) {
             resetTasks.add(taskId);
             return true;
         }
 
         @Override
-        public boolean releaseExpiredTaskLeaseForResume(String taskId, long releasedAt) {
+        public boolean releaseExpiredTaskLeaseForResume(String taskId,
+                                                        long releasedAt,
+                                                        int lastAssignmentAttemptNumber) {
             releasedLeases.add(taskId + ":" + releasedAt);
             return true;
         }
@@ -769,6 +597,121 @@ class CoordinatorStartupRecoveryTest {
 
         private List<String> failedJobs() {
             return List.copyOf(failedJobs);
+        }
+    }
+
+    /**
+     * Refuses every operation, so a recovery test that reaches a method its
+     * store does not define fails with the name of that method.
+     */
+    private abstract static class RefusingStore implements JobStateStore {
+        @Override
+        public JobSubmissionDecision inspectJobSubmission(String jobId,
+                                                          String requesterTokenHash,
+                                                          String requesterIdentityKey,
+                                                          String requestHash) {
+            throw new UnsupportedOperationException("inspectJobSubmission");
+        }
+
+        @Override
+        public JobSubmissionDecision commitJobSubmission(String jobId,
+                                                         String taskType,
+                                                         String requesterId,
+                                                         String requesterTokenHash,
+                                                         String requesterIdentityKey,
+                                                         String requestHash,
+                                                         String parameter,
+                                                         Collection<TaskStartupState> tasks) {
+            throw new UnsupportedOperationException("commitJobSubmission");
+        }
+
+        @Override
+        public DurableTransitionOutcome commitTaskAssignment(String taskId,
+                                                             String peerId,
+                                                             long startedAt,
+                                                             String leaseOwnerId,
+                                                             long leaseExpiresAt,
+                                                             int attemptNumber,
+                                                             String assignmentId) {
+            throw new UnsupportedOperationException("commitTaskAssignment");
+        }
+
+        @Override
+        public ResultCommitOutcome commitTaskResult(String taskId,
+                                                    int attemptNumber,
+                                                    String assignmentId,
+                                                    String assignedPeerId,
+                                                    long completedAt,
+                                                    long durationMs,
+                                                    Object resultPayload) {
+            throw new UnsupportedOperationException("commitTaskResult");
+        }
+
+        @Override
+        public DurableTransitionOutcome commitAssignedTaskFailure(String taskId,
+                                                                  int attemptNumber,
+                                                                  String assignmentId,
+                                                                  String assignedPeerId,
+                                                                  int retryCount,
+                                                                  TaskAttemptOutcome outcome,
+                                                                  String failureReason,
+                                                                  long finishedAt) {
+            throw new UnsupportedOperationException("commitAssignedTaskFailure");
+        }
+
+        @Override
+        public DurableTransitionOutcome extendTaskLease(String taskId,
+                                                        int attemptNumber,
+                                                        String assignmentId,
+                                                        String assignedPeerId,
+                                                        long leaseExpiresAt) {
+            throw new UnsupportedOperationException("extendTaskLease");
+        }
+
+        @Override
+        public DurableTransitionOutcome commitJobCompleted(String jobId,
+                                                           Object resultPayload,
+                                                           long completedAt) {
+            throw new UnsupportedOperationException("commitJobCompleted");
+        }
+
+        @Override
+        public DurableTransitionOutcome commitJobFailed(String jobId,
+                                                        Collection<TaskFailureUpdate> taskFailures,
+                                                        long completedAt) {
+            throw new UnsupportedOperationException("commitJobFailed");
+        }
+
+        @Override
+        public RecoveryLoadResult loadRunningJobsForResume() {
+            throw new UnsupportedOperationException("loadRunningJobsForResume");
+        }
+
+        @Override
+        public Optional<CompletedJobResultState> loadCompletedJobResult(String jobId) {
+            throw new UnsupportedOperationException("loadCompletedJobResult");
+        }
+
+        @Override
+        public List<TaskAttemptRecord> loadTaskAttempts(String jobId) {
+            throw new UnsupportedOperationException("loadTaskAttempts");
+        }
+
+        @Override
+        public boolean resetTaskForResume(String taskId, int lastAssignmentAttemptNumber) {
+            throw new UnsupportedOperationException("resetTaskForResume");
+        }
+
+        @Override
+        public boolean releaseExpiredTaskLeaseForResume(String taskId,
+                                                        long releasedAt,
+                                                        int lastAssignmentAttemptNumber) {
+            throw new UnsupportedOperationException("releaseExpiredTaskLeaseForResume");
+        }
+
+        @Override
+        public boolean markRunningJobFailedOnStartup(String jobId, long completedAt) {
+            throw new UnsupportedOperationException("markRunningJobFailedOnStartup");
         }
     }
 

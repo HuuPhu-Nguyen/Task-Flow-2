@@ -733,43 +733,6 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
     // Write methods (called from coordinator / scheduler thread)
     // -------------------------------------------------------------------------
 
-    public synchronized boolean insertJobWithTasks(String jobId,
-                                                   String taskType,
-                                                   String requesterId,
-                                                   int fileCount,
-                                                   Collection<String> taskIds) {
-        return insertJobWithTasks(
-                jobId,
-                taskType,
-                requesterId,
-                "",
-                taskIds.stream()
-                        .map(taskId -> new TaskStartupState(taskId, null))
-                        .toList()
-        );
-    }
-
-    @Override
-    public synchronized boolean insertJobWithTasks(String jobId,
-                                                   String taskType,
-                                                   String requesterId,
-                                                   String requesterTokenHash,
-                                                   String requesterIdentityKey,
-                                                   String parameter,
-                                                   Collection<TaskStartupState> tasks) {
-        return commitJobSubmissionInternal(
-                jobId,
-                taskType,
-                requesterId,
-                requesterTokenHash,
-                requesterIdentityKey,
-                "",
-                parameter,
-                tasks,
-                false
-        ).outcome() == JobSubmissionOutcome.COMMITTED;
-    }
-
     @Override
     public synchronized JobSubmissionDecision inspectJobSubmission(String jobId,
                                                                    String requesterTokenHash,
@@ -800,29 +763,7 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
                                                                   String requestHash,
                                                                   String parameter,
                                                                   Collection<TaskStartupState> tasks) {
-        return commitJobSubmissionInternal(
-                jobId,
-                taskType,
-                requesterId,
-                requesterTokenHash,
-                requesterIdentityKey,
-                requestHash,
-                parameter,
-                tasks,
-                true
-        );
-    }
-
-    private JobSubmissionDecision commitJobSubmissionInternal(String jobId,
-                                                              String taskType,
-                                                              String requesterId,
-                                                              String requesterTokenHash,
-                                                              String requesterIdentityKey,
-                                                              String requestHash,
-                                                              String parameter,
-                                                              Collection<TaskStartupState> tasks,
-                                                              boolean requireRequestHash) {
-        if (requireRequestHash && (requestHash == null || requestHash.isBlank())) {
+        if (requestHash == null || requestHash.isBlank()) {
             LOGGER.error("event=sqlite_operation_failed operation=commitJobSubmission error=missing_request_hash");
             return JobSubmissionDecision.storageFailure();
         }
@@ -869,7 +810,7 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
                 job.setLong(7, System.currentTimeMillis());
                 job.setInt(8, taskStates.size());
                 job.setString(9, parameter == null ? "" : parameter);
-                job.setString(10, requestHash == null ? "" : requestHash);
+                job.setString(10, requestHash);
                 if (job.executeUpdate() <= 0) {
                     throw new SQLException("No job row inserted.");
                 }
@@ -893,7 +834,7 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
                 conn.setAutoCommit(originalAutoCommit);
             }
         } catch (SQLException e) {
-            logSqlFailure(requireRequestHash ? "commitJobSubmission" : "insertJobWithTasks", e);
+            logSqlFailure("commitJobSubmission", e);
             return JobSubmissionDecision.storageFailure();
         }
     }
@@ -961,120 +902,6 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
 
     private static String value(String value) {
         return value == null ? "" : value;
-    }
-
-    public synchronized boolean insertJob(String jobId, String taskType, String requesterId, int fileCount) {
-        String sql = """
-                INSERT INTO jobs(
-                    job_id,
-                    task_type,
-                    requester_node_id,
-                    requester_token_hash,
-                    requester_identity_key,
-                    status,
-                    submitted_at,
-                    file_count,
-                    parameter
-                )
-                VALUES(?,?,?,?,?,?,?,?,?)
-                """;
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, jobId);
-            ps.setString(2, taskType);
-            ps.setString(3, requesterId);
-            ps.setString(4, "");
-            ps.setString(5, "");
-            ps.setString(6, "RUNNING");
-            ps.setLong(7, System.currentTimeMillis());
-            ps.setInt(8, fileCount);
-            ps.setString(9, "");
-            return ps.executeUpdate() > 0;
-        } catch (SQLException e) {
-            logSqlFailure("insertJob", e);
-            return false;
-        }
-    }
-
-    public synchronized boolean insertTask(String taskId, String jobId) {
-        String sql = "INSERT INTO tasks(task_id,job_id,status) VALUES(?,?,?)";
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, taskId);
-            ps.setString(2, jobId);
-            ps.setString(3, "PENDING");
-            return ps.executeUpdate() > 0;
-        } catch (SQLException e) {
-            logSqlFailure("insertTask", e);
-            return false;
-        }
-    }
-
-    @Override
-    public synchronized boolean hasJob(String jobId) {
-        if (jobId == null || jobId.isBlank()) {
-            return false;
-        }
-        String sql = "SELECT 1 FROM jobs WHERE job_id=? LIMIT 1";
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, jobId);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next();
-            }
-        } catch (SQLException e) {
-            logSqlFailure("hasJob", e);
-            return false;
-        }
-    }
-
-    public synchronized boolean markTaskAssigned(String taskId, String peerId, long startedAt) {
-        return markTaskAssigned(taskId, peerId, startedAt, "", 0L);
-    }
-
-    @Override
-    public synchronized boolean markTaskAssigned(String taskId,
-                                                 String peerId,
-                                                 long startedAt,
-                                                 String leaseOwnerId,
-                                                 long leaseExpiresAt) {
-        return persistTaskAssignment(
-                taskId,
-                peerId,
-                startedAt,
-                leaseOwnerId,
-                leaseExpiresAt,
-                null
-        ) == DurableTransitionOutcome.COMMITTED;
-    }
-
-    @Override
-    public synchronized boolean markTaskAssigned(String taskId,
-                                                 String peerId,
-                                                 long startedAt,
-                                                 String leaseOwnerId,
-                                                 long leaseExpiresAt,
-                                                 int attemptNumber,
-                                                 String assignmentId) {
-        AssignmentIdentity identity;
-        try {
-            identity = new AssignmentIdentity(
-                    taskId,
-                    attemptNumber,
-                    assignmentId,
-                    peerId,
-                    leaseExpiresAt
-            );
-        } catch (IllegalArgumentException e) {
-            LOGGER.warn("event=task_assignment_persistence_rejected task_id={} reason=invalid_assignment_identity error={}",
-                    taskId, e.getMessage());
-            return false;
-        }
-        return persistTaskAssignment(
-                taskId,
-                peerId,
-                startedAt,
-                leaseOwnerId,
-                leaseExpiresAt,
-                identity
-        ) == DurableTransitionOutcome.COMMITTED;
     }
 
     @Override
@@ -1239,39 +1066,6 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
             ps.setString(7, taskId);
             ps.setInt(8, identity.attemptNumber());
             return ps.executeUpdate() > 0 && insertTaskAttempt(identity, startedAt);
-        }
-    }
-
-    public synchronized boolean markTaskCompleted(String taskId, long completedAt, long durationMs) {
-        return markTaskCompleted(taskId, completedAt, durationMs, null);
-    }
-
-    @Override
-    public synchronized boolean markTaskCompleted(String taskId,
-                                                 long completedAt,
-                                                 long durationMs,
-                                                 Object resultPayload) {
-        try {
-            PersistedTaskIdentity identity = loadPersistedTaskIdentity(taskId).orElse(null);
-            if (identity == null
-                    || !"ASSIGNED".equals(identity.status())
-                    || identity.attemptNumber() < 1
-                    || identity.assignmentId() == null
-                    || identity.assignedPeerId() == null) {
-                return false;
-            }
-            return commitTaskResult(
-                    taskId,
-                    identity.attemptNumber(),
-                    identity.assignmentId(),
-                    identity.assignedPeerId(),
-                    completedAt,
-                    durationMs,
-                    resultPayload
-            ) == ResultCommitOutcome.COMMITTED;
-        } catch (SQLException e) {
-            logSqlFailure("markTaskCompleted", e);
-            return false;
         }
     }
 
@@ -1453,107 +1247,6 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
                         ? "FINALIZING".equals(rs.getString("status"))
                         : "RUNNING".equals(rs.getString("status"));
             }
-        }
-    }
-
-    public synchronized boolean markTaskRetried(String taskId, int retryCount) {
-        return markTaskRetried(
-                taskId,
-                retryCount,
-                TaskAttemptOutcome.RETRY_SCHEDULED,
-                "",
-                System.currentTimeMillis()
-        );
-    }
-
-    @Override
-    public synchronized boolean markTaskRetried(String taskId,
-                                               int retryCount,
-                                               TaskAttemptOutcome outcome,
-                                               String failureReason,
-                                               long finishedAt) {
-        String sql = """
-                UPDATE tasks
-                SET status='PENDING',
-                    assigned_peer_id=NULL,
-                    assignment_id=NULL,
-                    started_at=NULL,
-                    completed_at=NULL,
-                    duration_ms=NULL,
-                    lease_owner_id='',
-                    lease_expires_at=0,
-                    retry_count=?
-                WHERE task_id=? AND status='ASSIGNED'
-                """;
-        boolean originalAutoCommit;
-        try {
-            originalAutoCommit = conn.getAutoCommit();
-            conn.setAutoCommit(false);
-            try (PreparedStatement ps = conn.prepareStatement(sql)) {
-                if (!finishRunningAttempt(
-                        taskId,
-                        finishedAt,
-                        attemptDuration(taskId, finishedAt),
-                        normalizeFailureOutcome(outcome, TaskAttemptOutcome.RETRY_SCHEDULED),
-                        failureReason
-                )) {
-                    conn.rollback();
-                    return false;
-                }
-                ps.setInt(1, retryCount);
-                ps.setString(2, taskId);
-                if (ps.executeUpdate() <= 0) {
-                    conn.rollback();
-                    return false;
-                }
-                conn.commit();
-                return true;
-            } catch (SQLException e) {
-                conn.rollback();
-                throw e;
-            } finally {
-                conn.setAutoCommit(originalAutoCommit);
-            }
-        } catch (SQLException e) {
-            logSqlFailure("markTaskRetried", e);
-            return false;
-        }
-    }
-
-    public synchronized boolean markTaskFailed(String taskId) {
-        return markTaskFailed(
-                taskId,
-                TaskAttemptOutcome.TERMINAL_FAILURE,
-                "",
-                System.currentTimeMillis()
-        );
-    }
-
-    @Override
-    public synchronized boolean markTaskFailed(String taskId,
-                                               TaskAttemptOutcome outcome,
-                                               String failureReason,
-                                              long finishedAt) {
-        boolean originalAutoCommit;
-        try {
-            originalAutoCommit = conn.getAutoCommit();
-            conn.setAutoCommit(false);
-            try {
-                if (!markTaskFailedInCurrentTransaction(taskId, outcome, failureReason, finishedAt)) {
-                    conn.rollback();
-                    return false;
-                }
-                conn.commit();
-                return true;
-            } catch (SQLException e) {
-                conn.rollback();
-                throw e;
-            } finally {
-                conn.setAutoCommit(originalAutoCommit);
-            }
-        } catch (SQLException e) {
-            logSqlFailure("markTaskFailed", e);
-            return false;
         }
     }
 
@@ -1825,29 +1518,6 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
         }
     }
 
-    public synchronized boolean markJobCompleted(String jobId) {
-        return markJobCompleted(jobId, null);
-    }
-
-    @Override
-    public synchronized boolean markJobCompleted(String jobId, Object resultPayload) {
-        try {
-            return markJobCompletedInCurrentTransaction(jobId, resultPayload, System.currentTimeMillis());
-        } catch (SQLException e) {
-            logSqlFailure("markJobCompleted", e);
-            return false;
-        }
-    }
-
-    public synchronized boolean markJobFailed(String jobId) {
-        try {
-            return markJobFailedInCurrentTransaction(jobId, System.currentTimeMillis());
-        } catch (SQLException e) {
-            logSqlFailure("markJobFailed", e);
-            return false;
-        }
-    }
-
     @Override
     public synchronized DurableTransitionOutcome commitJobCompleted(String jobId,
                                                                     Object resultPayload,
@@ -2050,7 +1720,11 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
         }
     }
 
-    @Override
+    /**
+     * Stores a message that belongs to no change of state. The coordinator stores
+     * its messages with the change that causes them; this is for tests and
+     * measurement programs that need a filled queue.
+     */
     public synchronized Optional<OutboxRecord> enqueueBrokerOutbox(OutboxMessage message) {
         boolean originalAutoCommit;
         try {
@@ -2072,8 +1746,7 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
         }
     }
 
-    @Override
-    public synchronized Optional<CommittedTaskAssignment> createTaskAssignmentAndEnqueueBrokerOutbox(
+    private Optional<CommittedTaskAssignment> createTaskAssignmentAndEnqueueBrokerOutbox(
             String taskId,
             String peerId,
             long startedAt,
@@ -2217,8 +1890,7 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
         );
     }
 
-    @Override
-    public synchronized Optional<OutboxRecord> markJobCompletedAndEnqueueBrokerOutbox(String jobId,
+    private Optional<OutboxRecord> markJobCompletedAndEnqueueBrokerOutbox(String jobId,
                                                                                      Object resultPayload,
                                                                                      OutboxMessage message) {
         boolean originalAutoCommit;
@@ -2263,8 +1935,7 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
                 ));
     }
 
-    @Override
-    public synchronized Optional<OutboxRecord> markJobFailedAndEnqueueBrokerOutbox(String jobId,
+    private Optional<OutboxRecord> markJobFailedAndEnqueueBrokerOutbox(String jobId,
                                                                                   Collection<BrokerOutboxStore.TaskFailureUpdate> taskFailures,
                                                                                   OutboxMessage message) {
         boolean originalAutoCommit;
@@ -2604,56 +2275,6 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
         }
     }
 
-    public synchronized int markRunningJobsFailedOnStartup(long completedAt) {
-        String failAttemptsSql = """
-                UPDATE task_attempts
-                SET outcome='JOB_FAILED',
-                    finished_at=?,
-                    duration_ms=MAX(0, ? - started_at),
-                    failure_reason='coordinator_startup_reconciliation'
-                WHERE outcome='RUNNING'
-                  AND job_id IN (SELECT job_id FROM jobs WHERE status='RUNNING')
-                """;
-        String failTasksSql = """
-                UPDATE tasks
-                SET status='FAILED',
-                    completed_at=?,
-                    lease_owner_id='',
-                    lease_expires_at=0
-                WHERE status NOT IN ('COMPLETED', 'FAILED')
-                  AND job_id IN (SELECT job_id FROM jobs WHERE status='RUNNING')
-                """;
-        String failJobsSql = "UPDATE jobs SET status='FAILED', completed_at=? WHERE status='RUNNING'";
-        boolean originalAutoCommit;
-        try {
-            originalAutoCommit = conn.getAutoCommit();
-            conn.setAutoCommit(false);
-            try (PreparedStatement failAttempts = conn.prepareStatement(failAttemptsSql);
-                 PreparedStatement failTasks = conn.prepareStatement(failTasksSql);
-                 PreparedStatement failJobs = conn.prepareStatement(failJobsSql)) {
-                failAttempts.setLong(1, completedAt);
-                failAttempts.setLong(2, completedAt);
-                failAttempts.executeUpdate();
-
-                failTasks.setLong(1, completedAt);
-                failTasks.executeUpdate();
-
-                failJobs.setLong(1, completedAt);
-                int failedJobs = failJobs.executeUpdate();
-                conn.commit();
-                return failedJobs;
-            } catch (SQLException e) {
-                conn.rollback();
-                throw e;
-            } finally {
-                conn.setAutoCommit(originalAutoCommit);
-            }
-        } catch (SQLException e) {
-            logSqlFailure("markRunningJobsFailedOnStartup", e);
-            return -1;
-        }
-    }
-
     @Override
     public synchronized boolean markRunningJobFailedOnStartup(String jobId, long completedAt) {
         String failAttemptsSql = """
@@ -2713,11 +2334,6 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
     }
 
     @Override
-    public synchronized boolean resetTaskForResume(String taskId) {
-        return resetTaskForResume(taskId, 0);
-    }
-
-    @Override
     public synchronized boolean resetTaskForResume(String taskId, int lastAssignmentAttemptNumber) {
         String sql = """
                 UPDATE tasks
@@ -2769,11 +2385,6 @@ public class DatabaseManager implements JobStateStore, PeerRegistryStore, Broker
             logSqlFailure("resetTaskForResume", e);
             return false;
         }
-    }
-
-    @Override
-    public synchronized boolean releaseExpiredTaskLeaseForResume(String taskId, long releasedAt) {
-        return releaseExpiredTaskLeaseForResume(taskId, releasedAt, 0);
     }
 
     @Override

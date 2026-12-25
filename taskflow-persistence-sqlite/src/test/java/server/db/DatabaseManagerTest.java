@@ -7,32 +7,36 @@ import org.junit.jupiter.api.io.TempDir;
 import protocol.JobResultMessage;
 import protocol.RequesterTokens;
 import protocol.TaskAssignMessage;
+import server.job.AssignmentIdentity;
 import server.registry.PeerMetricsSnapshot;
 import server.registry.PeerRegistryRecord;
 import server.registry.PeerStatus;
 import server.registry.PeerTransport;
 import transport.TransportRoute;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.ResultSet;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -90,18 +94,15 @@ class DatabaseManagerTest {
         DatabaseManager db = new DatabaseManager(dbPath.toString());
 
         try {
-            db.insertJob("job-1", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-1", "job-1");
-            db.markTaskAssigned("task-1", "peer-1", 123L);
-            db.markTaskCompleted("task-1", 456L, 333L, "result");
-            db.markJobCompleted("job-1");
+            submitJob(db, "job-1", "task-1");
+            AssignmentIdentity assignment = assign(db, "task-1", "peer-1", 123L);
+            complete(db, assignment, 456L, 333L, "result");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitJobCompleted("job-1", null, 500L));
 
             assertEquals(DatabaseManager.CURRENT_SCHEMA_VERSION, db.getSchemaVersion());
             assertTrue(indexExists(dbPath, "idx_tasks_job_id"));
             assertTrue(indexExists(dbPath, "idx_task_attempts_job_id"));
             assertTrue(indexExists(dbPath, "idx_broker_outbox_pending"));
-            assertTrue(db.hasJob("job-1"));
-            assertFalse(db.hasJob("missing-job"));
 
             List<DatabaseManager.JobRecord> jobs = db.getJobHistory();
             assertEquals(1, jobs.size());
@@ -110,6 +111,7 @@ class DatabaseManagerTest {
             assertEquals("TEST_TASK", job.taskType());
             assertEquals("requester-1", job.requesterId());
             assertEquals("COMPLETED", job.status());
+            assertEquals(500L, job.completedAt());
             assertEquals(1, job.fileCount());
 
             List<DatabaseManager.TaskRecord> tasks = db.getTasksForJob("job-1");
@@ -126,7 +128,7 @@ class DatabaseManagerTest {
             assertEquals("", task.leaseOwnerId());
             assertEquals(0L, task.leaseExpiresAt());
             assertEquals(1, task.attemptNumber());
-            assertNotNull(task.assignmentId());
+            assertEquals(assignment.assignmentId(), task.assignmentId());
 
             List<JobStateStore.TaskAttemptRecord> attempts = db.loadTaskAttempts("job-1");
             assertEquals(1, attempts.size());
@@ -233,8 +235,7 @@ class DatabaseManagerTest {
         Path dbPath = tempDir.resolve("taskflow-submission-hash-rollback.db");
         String tokenHash = RequesterTokens.hashToken("owner-token");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            assertTrue(db.insertJob("existing-job", "TEST_TASK", "requester", 1));
-            assertTrue(db.insertTask("shared-task-id", "existing-job"));
+            submitJob(db, "existing-job", "shared-task-id");
 
             assertEquals(
                     JobStateStore.JobSubmissionOutcome.STORAGE_FAILURE,
@@ -260,6 +261,7 @@ class DatabaseManagerTest {
             );
             assertTrue(db.getJobHistory().stream().noneMatch(job -> job.jobId().equals("rolled-back-job")));
             assertTrue(db.getTasksForJob("rolled-back-job").isEmpty());
+            assertEquals(1, db.getTasksForJob("existing-job").size());
         }
     }
 
@@ -267,8 +269,7 @@ class DatabaseManagerTest {
     void taskAssignmentStorageFaultPreservesPendingStateAndReplayIsTyped() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-assignment-storage-fault.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-assignment-storage", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-assignment-storage", "job-assignment-storage");
+            submitJob(db, "job-assignment-storage", "task-assignment-storage");
             try (Connection triggerConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                  Statement statement = triggerConnection.createStatement()) {
                 statement.execute("""
@@ -348,9 +349,8 @@ class DatabaseManagerTest {
     void matchingAssignmentCommitsExactlyOnceAndDuplicateIsTyped() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-result-commit-once.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-result-once", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-result-once", "job-result-once");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-result-once", "task-result-once");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-result-once",
                     "peer-1",
                     100L,
@@ -419,9 +419,8 @@ class DatabaseManagerTest {
     void jsonNullTaskResultRemainsPresentForFinalizationRecovery() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-null-result-finalization.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-null-result", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-null-result", "job-null-result");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-null-result", "task-null-result");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-null-result",
                     "peer-1",
                     100L,
@@ -458,9 +457,8 @@ class DatabaseManagerTest {
     void conditionalResultCommitRejectsOldAttemptWrongAssignmentAndWrongWorker() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-result-commit-stale.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-result-stale", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-result-stale", "job-result-stale");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-result-stale", "task-result-stale");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-result-stale",
                     "peer-old",
                     50L,
@@ -469,14 +467,17 @@ class DatabaseManagerTest {
                     1,
                     ASSIGNMENT_ID
             ));
-            assertTrue(db.markTaskRetried(
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitAssignedTaskFailure(
                     "task-result-stale",
+                    1,
+                    ASSIGNMENT_ID,
+                    "peer-old",
                     1,
                     JobStateStore.TaskAttemptOutcome.RETRY_SCHEDULED,
                     "old_attempt_finished",
                     90L
             ));
-            assertTrue(db.markTaskAssigned(
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-result-stale",
                     "peer-1",
                     100L,
@@ -519,18 +520,20 @@ class DatabaseManagerTest {
     void sameWorkerAbaResultIsStaleAtStoreBoundary() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-result-commit-aba.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-result-aba", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-result-aba", "job-result-aba");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-result-aba", "task-result-aba");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-result-aba", "peer-a", 100L, "lease-1", 500L, 1, ASSIGNMENT_ID));
-            assertTrue(db.markTaskRetried(
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitAssignedTaskFailure(
                     "task-result-aba",
+                    1,
+                    ASSIGNMENT_ID,
+                    "peer-a",
                     1,
                     JobStateStore.TaskAttemptOutcome.RETRY_SCHEDULED,
                     "lease_expired",
                     150L
             ));
-            assertTrue(db.markTaskAssigned(
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-result-aba", "peer-a", 200L, "lease-2", 900L, 2, SECOND_ASSIGNMENT_ID));
 
             assertEquals(
@@ -583,18 +586,20 @@ class DatabaseManagerTest {
         );
 
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob(jobId, "TEST_TASK", "requester-1", 1);
-            db.insertTask(taskId, jobId);
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, jobId, taskId);
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     taskId, "peer-1", 100L, "lease-1", 500L, 1, ASSIGNMENT_ID));
-            assertTrue(db.markTaskRetried(
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitAssignedTaskFailure(
                     taskId,
+                    1,
+                    ASSIGNMENT_ID,
+                    "peer-1",
                     1,
                     JobStateStore.TaskAttemptOutcome.RETRY_SCHEDULED,
                     "lease_expired",
                     150L
             ));
-            assertTrue(db.markTaskAssigned(
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     taskId,
                     "peer-1",
                     200L,
@@ -680,9 +685,8 @@ class DatabaseManagerTest {
                 );
 
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob(jobId, "TEST_TASK", "requester-1", 1);
-            db.insertTask(taskId, jobId);
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, jobId, taskId);
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     taskId,
                     "peer-1",
                     100L,
@@ -696,14 +700,17 @@ class DatabaseManagerTest {
                     db.classifyAttemptOutput(first)
             );
 
-            assertTrue(db.markTaskRetried(
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitAssignedTaskFailure(
                     taskId,
+                    1,
+                    ASSIGNMENT_ID,
+                    "peer-1",
                     1,
                     JobStateStore.TaskAttemptOutcome.RETRY_SCHEDULED,
                     "lease_expired",
                     150L
             ));
-            assertTrue(db.markTaskAssigned(
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     taskId,
                     "peer-1",
                     200L,
@@ -875,13 +882,7 @@ class DatabaseManagerTest {
         Path dbPath = tempDir.resolve("taskflow-v13-query-index-migration.db");
         try (DatabaseManager database =
                      new DatabaseManager(dbPath.toString())) {
-            assertTrue(database.insertJobWithTasks(
-                    "job-v13-query-index",
-                    "TEST_TASK",
-                    "requester-1",
-                    1,
-                    List.of("task-v13-query-index")
-            ));
+            submitJob(database, "job-v13-query-index", "task-v13-query-index");
         }
         try (Connection connection =
                      DriverManager.getConnection("jdbc:sqlite:" + dbPath);
@@ -913,9 +914,8 @@ class DatabaseManagerTest {
     void resultCommitStorageFailureRollsBackTaskAndAttempt() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-result-commit-storage-failure.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-result-storage", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-result-storage", "job-result-storage");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-result-storage", "task-result-storage");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-result-storage", "peer-1", 100L, "lease", 900L, 1, ASSIGNMENT_ID));
             try (Connection triggerConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                  Statement statement = triggerConnection.createStatement()) {
@@ -959,9 +959,8 @@ class DatabaseManagerTest {
     void lastResultAndFinalizingIntentRollbackTogetherOnIntentFault() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-finalizing-intent-fault.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-finalizing-intent", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-finalizing-intent", "job-finalizing-intent");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-finalizing-intent", "task-finalizing-intent");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-finalizing-intent",
                     "peer-1",
                     100L,
@@ -1032,9 +1031,13 @@ class DatabaseManagerTest {
     void resultCommitRejectsIncompleteExpectedTaskSetWithoutPartialCompletion() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-incomplete-task-set-result.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-incomplete-task-set", "TEST_TASK", "requester-1", 2);
-            db.insertTask("task-incomplete-task-set", "job-incomplete-task-set");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-incomplete-task-set", "task-incomplete-task-set");
+            try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                 Statement statement = connection.createStatement()) {
+                // As if the row of a second task had been lost.
+                statement.execute("UPDATE jobs SET file_count=2 WHERE job_id='job-incomplete-task-set'");
+            }
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-incomplete-task-set",
                     "peer-1",
                     100L,
@@ -1069,24 +1072,20 @@ class DatabaseManagerTest {
     void assignedFailureCommitIsGenerationFencedAndReplayIsTyped() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-assigned-failure-fence.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-failure-fence", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-failure-fence", "job-failure-fence");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-failure-fence", "task-failure-fence");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-failure-fence", "peer-1", 100L, "lease", 900L, 1, ASSIGNMENT_ID));
 
-            assertEquals(
-                    JobStateStore.DurableTransitionOutcome.STALE_STATE,
-                    db.commitAssignedTaskFailure(
-                            "task-failure-fence",
-                            1,
-                            OTHER_ASSIGNMENT_ID,
-                            "peer-1",
-                            1,
-                            JobStateStore.TaskAttemptOutcome.RETRY_SCHEDULED,
-                            "stale failure",
-                            200L
-                    )
-            );
+            for (AssignmentIdentity other : List.of(
+                    new AssignmentIdentity("task-failure-fence", 2, ASSIGNMENT_ID, "peer-1", 900L),
+                    new AssignmentIdentity("task-failure-fence", 1, OTHER_ASSIGNMENT_ID, "peer-1", 900L),
+                    new AssignmentIdentity("task-failure-fence", 1, ASSIGNMENT_ID, "peer-2", 900L)
+            )) {
+                assertEquals(JobStateStore.DurableTransitionOutcome.STALE_STATE, endAttempt(
+                        db, other, JobStateStore.TaskAttemptOutcome.RETRY_SCHEDULED, "stale failure", 200L));
+                assertEquals(JobStateStore.DurableTransitionOutcome.STALE_STATE, endAttempt(
+                        db, other, JobStateStore.TaskAttemptOutcome.TERMINAL_FAILURE, "stale failure", 200L));
+            }
             assertEquals("ASSIGNED", db.getTasksForJob("job-failure-fence").getFirst().status());
             assertEquals(
                     JobStateStore.TaskAttemptOutcome.RUNNING,
@@ -1128,6 +1127,8 @@ class DatabaseManagerTest {
                             200L
                     )
             );
+            assertEquals(JobStateStore.DurableTransitionOutcome.STALE_STATE, db.commitTaskAssignment(
+                    "task-failure-fence", "peer-2", 300L, "lease", 900L, 1, SECOND_ASSIGNMENT_ID));
         }
     }
 
@@ -1135,9 +1136,8 @@ class DatabaseManagerTest {
     void dispatchFailureReplayCannotAliasANewerGenerationWithSameRetryCount() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-dispatch-failure-aba.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-dispatch-failure-aba", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-dispatch-failure-aba", "job-dispatch-failure-aba");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-dispatch-failure-aba", "task-dispatch-failure-aba");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-dispatch-failure-aba", "peer-1", 100L, "lease-1", 900L, 1, ASSIGNMENT_ID));
             assertEquals(
                     JobStateStore.DurableTransitionOutcome.COMMITTED,
@@ -1152,7 +1152,7 @@ class DatabaseManagerTest {
                             110L
                     )
             );
-            assertTrue(db.markTaskAssigned(
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-dispatch-failure-aba",
                     "peer-1",
                     200L,
@@ -1210,9 +1210,8 @@ class DatabaseManagerTest {
     void assignedFailureStorageFaultRollsBackTaskAndAttempt() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-assigned-failure-storage.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-failure-storage", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-failure-storage", "job-failure-storage");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-failure-storage", "task-failure-storage");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-failure-storage", "peer-1", 100L, "lease", 900L, 1, ASSIGNMENT_ID));
             try (Connection triggerConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                  Statement statement = triggerConnection.createStatement()) {
@@ -1253,9 +1252,8 @@ class DatabaseManagerTest {
     void leaseExtensionChangesTaskAndAttemptTogetherOrNotAtAll() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-lease-extension-storage.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-lease-storage", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-lease-storage", "job-lease-storage");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-lease-storage", "task-lease-storage");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-lease-storage", "peer-1", 100L, "lease", 900L, 1, ASSIGNMENT_ID));
             try (Connection triggerConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                  Statement statement = triggerConnection.createStatement()) {
@@ -1293,9 +1291,8 @@ class DatabaseManagerTest {
     void assignedTerminalFailureStorageFaultRollsBackTaskAndAttempt() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-assigned-terminal-storage.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-terminal-storage", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-terminal-storage", "job-terminal-storage");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-terminal-storage", "task-terminal-storage");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-terminal-storage", "peer-1", 100L, "lease", 900L, 1, ASSIGNMENT_ID));
             try (Connection triggerConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                  Statement statement = triggerConnection.createStatement()) {
@@ -1338,10 +1335,9 @@ class DatabaseManagerTest {
         Path dbPath = tempDir.resolve("taskflow-task-outbox-test.db");
         BrokerOutboxStore.CommittedTaskAssignment committed;
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-outbox", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-outbox-0", "job-outbox");
+            submitJob(db, "job-outbox", "task-outbox-0");
 
-            committed = db.createTaskAssignmentAndEnqueueBrokerOutbox(
+            BrokerOutboxStore.TaskAssignmentCommit commit = db.commitTaskAssignmentAndEnqueueBrokerOutbox(
                     "task-outbox-0",
                     "peer-1",
                     123L,
@@ -1349,7 +1345,9 @@ class DatabaseManagerTest {
                     456L,
                     ASSIGNMENT_ID,
                     taskAssignmentOutboxTemplate("peer-1", "task-outbox-0", "job-outbox")
-            ).orElseThrow();
+            );
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, commit.outcome());
+            committed = commit.assignment();
 
             List<DatabaseManager.TaskRecord> tasks = db.getTasksForJob("job-outbox");
             assertEquals("ASSIGNED", tasks.getFirst().status());
@@ -1443,8 +1441,7 @@ class DatabaseManagerTest {
     void repeatedTypedAssignmentCommitReturnsExactDurableProjectionAndOutbox() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-task-outbox-typed-replay.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-outbox-typed-replay", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-outbox-typed-replay-0", "job-outbox-typed-replay");
+            submitJob(db, "job-outbox-typed-replay", "task-outbox-typed-replay-0");
             BrokerOutboxStore.OutboxMessage template = taskAssignmentOutboxTemplate(
                     "peer-1",
                     "task-outbox-typed-replay-0",
@@ -1488,20 +1485,20 @@ class DatabaseManagerTest {
     void taskAssignmentOutboxRollsBackWhenTaskCannotBeAssigned() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-task-outbox-rollback-test.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-outbox-rollback", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-outbox-rollback-0", "job-outbox-rollback");
-            assertTrue(db.markTaskAssigned("task-outbox-rollback-0", "peer-1", 100L));
+            submitJob(db, "job-outbox-rollback", "task-outbox-rollback-0");
+            assign(db, "task-outbox-rollback-0", "peer-1", 100L);
 
-            var outbox = db.createTaskAssignmentAndEnqueueBrokerOutbox(
+            BrokerOutboxStore.TaskAssignmentCommit commit = db.commitTaskAssignmentAndEnqueueBrokerOutbox(
                     "task-outbox-rollback-0",
                     "peer-2",
                     200L,
                     "coordinator-lease",
                     300L,
+                    SECOND_ASSIGNMENT_ID,
                     taskAssignmentOutboxTemplate("peer-2", "task-outbox-rollback-0", "job-outbox-rollback")
             );
 
-            assertTrue(outbox.isEmpty());
+            assertEquals(JobStateStore.DurableTransitionOutcome.STALE_STATE, commit.outcome());
             assertEquals(List.of(), db.loadPendingBrokerOutbox(10));
             List<DatabaseManager.TaskRecord> tasks = db.getTasksForJob("job-outbox-rollback");
             assertEquals("ASSIGNED", tasks.getFirst().status());
@@ -1514,8 +1511,7 @@ class DatabaseManagerTest {
     void outboxInsertFailureRollsBackTaskAndAttemptTogether() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-task-outbox-insert-failure.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-outbox-failure", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-outbox-failure-0", "job-outbox-failure");
+            submitJob(db, "job-outbox-failure", "task-outbox-failure-0");
             try (Connection triggerConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                  Statement statement = triggerConnection.createStatement()) {
                 statement.execute("""
@@ -1527,18 +1523,20 @@ class DatabaseManagerTest {
                         """);
             }
 
-            assertTrue(db.createTaskAssignmentAndEnqueueBrokerOutbox(
+            BrokerOutboxStore.TaskAssignmentCommit commit = db.commitTaskAssignmentAndEnqueueBrokerOutbox(
                     "task-outbox-failure-0",
                     "peer-1",
                     100L,
                     "coordinator-lease",
                     500L,
+                    ASSIGNMENT_ID,
                     taskAssignmentOutboxTemplate(
                             "peer-1",
                             "task-outbox-failure-0",
                             "job-outbox-failure"
                     )
-            ).isEmpty());
+            );
+            assertEquals(JobStateStore.DurableTransitionOutcome.STORAGE_FAILURE, commit.outcome());
 
             DatabaseManager.TaskRecord task = db.getTasksForJob("job-outbox-failure").getFirst();
             assertEquals("PENDING", task.status());
@@ -1553,29 +1551,30 @@ class DatabaseManagerTest {
     void repeatedAssignmentCallsCreateOnlyOneGenerationAndOutbox() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-task-outbox-repeat.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-outbox-repeat", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-outbox-repeat-0", "job-outbox-repeat");
+            submitJob(db, "job-outbox-repeat", "task-outbox-repeat-0");
 
-            Optional<BrokerOutboxStore.CommittedTaskAssignment> first =
-                    db.createTaskAssignmentAndEnqueueBrokerOutbox(
+            BrokerOutboxStore.TaskAssignmentCommit first =
+                    db.commitTaskAssignmentAndEnqueueBrokerOutbox(
                             "task-outbox-repeat-0",
                             "peer-1",
                             100L,
                             "coordinator-lease",
                             500L,
+                            ASSIGNMENT_ID,
                             taskAssignmentOutboxTemplate(
                                     "peer-1",
                                     "task-outbox-repeat-0",
                                     "job-outbox-repeat"
                             )
                     );
-            Optional<BrokerOutboxStore.CommittedTaskAssignment> repeated =
-                    db.createTaskAssignmentAndEnqueueBrokerOutbox(
+            BrokerOutboxStore.TaskAssignmentCommit repeated =
+                    db.commitTaskAssignmentAndEnqueueBrokerOutbox(
                             "task-outbox-repeat-0",
                             "peer-1",
                             101L,
                             "coordinator-lease",
                             501L,
+                            SECOND_ASSIGNMENT_ID,
                             taskAssignmentOutboxTemplate(
                                     "peer-1",
                                     "task-outbox-repeat-0",
@@ -1583,8 +1582,8 @@ class DatabaseManagerTest {
                             )
                     );
 
-            assertTrue(first.isPresent());
-            assertTrue(repeated.isEmpty());
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, first.outcome());
+            assertEquals(JobStateStore.DurableTransitionOutcome.STALE_STATE, repeated.outcome());
             assertEquals(1, db.getTasksForJob("job-outbox-repeat").getFirst().attemptNumber());
             assertEquals(1, db.loadTaskAttempts("job-outbox-repeat").size());
             assertEquals(1, db.loadPendingBrokerOutbox(10).size());
@@ -1595,46 +1594,55 @@ class DatabaseManagerTest {
     void assignmentTransactionAdvancesPersistedGenerationAfterRetry() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-task-outbox-next-generation.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-outbox-next", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-outbox-next-0", "job-outbox-next");
+            submitJob(db, "job-outbox-next", "task-outbox-next-0");
 
-            BrokerOutboxStore.CommittedTaskAssignment first =
-                    db.createTaskAssignmentAndEnqueueBrokerOutbox(
+            BrokerOutboxStore.TaskAssignmentCommit first =
+                    db.commitTaskAssignmentAndEnqueueBrokerOutbox(
                             "task-outbox-next-0",
                             "peer-1",
                             100L,
                             "coordinator-lease",
                             500L,
+                            ASSIGNMENT_ID,
                             taskAssignmentOutboxTemplate(
                                     "peer-1",
                                     "task-outbox-next-0",
                                     "job-outbox-next"
                             )
-                    ).orElseThrow();
-            assertTrue(db.markTaskRetried(
+                    );
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitAssignedTaskFailure(
                     "task-outbox-next-0",
+                    1,
+                    ASSIGNMENT_ID,
+                    "peer-1",
                     1,
                     JobStateStore.TaskAttemptOutcome.RETRY_SCHEDULED,
                     "retry",
                     200L
             ));
-            BrokerOutboxStore.CommittedTaskAssignment second =
-                    db.createTaskAssignmentAndEnqueueBrokerOutbox(
+            BrokerOutboxStore.TaskAssignmentCommit second =
+                    db.commitTaskAssignmentAndEnqueueBrokerOutbox(
                             "task-outbox-next-0",
                             "peer-1",
                             300L,
                             "coordinator-lease",
                             700L,
+                            SECOND_ASSIGNMENT_ID,
                             taskAssignmentOutboxTemplate(
                                     "peer-1",
                                     "task-outbox-next-0",
                                     "job-outbox-next"
                             )
-                    ).orElseThrow();
+                    );
 
-            assertEquals(1, first.identity().attemptNumber());
-            assertEquals(2, second.identity().attemptNumber());
-            assertNotEquals(first.identity().assignmentId(), second.identity().assignmentId());
+            assertEquals(
+                    new AssignmentIdentity("task-outbox-next-0", 1, ASSIGNMENT_ID, "peer-1", 500L),
+                    first.assignment().identity()
+            );
+            assertEquals(
+                    new AssignmentIdentity("task-outbox-next-0", 2, SECOND_ASSIGNMENT_ID, "peer-1", 700L),
+                    second.assignment().identity()
+            );
             assertEquals(2, db.getTasksForJob("job-outbox-next").getFirst().attemptNumber());
             assertEquals(2, db.loadTaskAttempts("job-outbox-next").size());
             assertEquals(2, db.loadPendingBrokerOutbox(10).size());
@@ -1645,21 +1653,21 @@ class DatabaseManagerTest {
     void concurrentAssignmentCallsCreateOnlyOneGenerationAndOutbox() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-task-outbox-concurrent.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-outbox-concurrent", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-outbox-concurrent-0", "job-outbox-concurrent");
+            submitJob(db, "job-outbox-concurrent", "task-outbox-concurrent-0");
             ExecutorService executor = Executors.newFixedThreadPool(4);
             CountDownLatch start = new CountDownLatch(1);
             try {
-                List<Future<Optional<BrokerOutboxStore.CommittedTaskAssignment>>> futures =
+                List<Future<BrokerOutboxStore.TaskAssignmentCommit>> futures =
                         java.util.stream.IntStream.range(0, 4)
                                 .mapToObj(index -> executor.submit(() -> {
                                     start.await();
-                                    return db.createTaskAssignmentAndEnqueueBrokerOutbox(
+                                    return db.commitTaskAssignmentAndEnqueueBrokerOutbox(
                                             "task-outbox-concurrent-0",
                                             "peer-1",
                                             100L + index,
                                             "coordinator-lease",
                                             500L + index,
+                                            "550e8400-e29b-41d4-a716-44665544000" + index,
                                             taskAssignmentOutboxTemplate(
                                                     "peer-1",
                                                     "task-outbox-concurrent-0",
@@ -1670,13 +1678,20 @@ class DatabaseManagerTest {
                                 .toList();
                 start.countDown();
 
-                long committedCount = 0L;
-                for (Future<Optional<BrokerOutboxStore.CommittedTaskAssignment>> future : futures) {
-                    if (future.get(2, TimeUnit.SECONDS).isPresent()) {
-                        committedCount++;
-                    }
+                List<JobStateStore.DurableTransitionOutcome> outcomes = new ArrayList<>();
+                for (Future<BrokerOutboxStore.TaskAssignmentCommit> future : futures) {
+                    outcomes.add(future.get(2, TimeUnit.SECONDS).outcome());
                 }
-                assertEquals(1L, committedCount);
+                outcomes.sort(null);
+                assertEquals(
+                        List.of(
+                                JobStateStore.DurableTransitionOutcome.COMMITTED,
+                                JobStateStore.DurableTransitionOutcome.STALE_STATE,
+                                JobStateStore.DurableTransitionOutcome.STALE_STATE,
+                                JobStateStore.DurableTransitionOutcome.STALE_STATE
+                        ),
+                        outcomes
+                );
             } finally {
                 executor.shutdownNow();
             }
@@ -1691,10 +1706,8 @@ class DatabaseManagerTest {
     void jobCompletionStorageFaultPreservesRunningStateAndReplayIsTyped() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-job-completion-storage.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-completion-storage", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-completion-storage", "job-completion-storage");
-            assertTrue(db.markTaskAssigned("task-completion-storage", "peer-1", 100L));
-            assertTrue(db.markTaskCompleted("task-completion-storage", 200L, 100L, "result"));
+            submitJob(db, "job-completion-storage", "task-completion-storage");
+            complete(db, assign(db, "task-completion-storage", "peer-1", 100L), 200L, 100L, "result");
             try (Connection triggerConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                  Statement statement = triggerConnection.createStatement()) {
                 statement.execute("""
@@ -1736,9 +1749,8 @@ class DatabaseManagerTest {
     void jobFailureStorageFaultRollsBackTaskJobAndAttemptTogether() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-job-failure-storage.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-failure-storage", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-job-failure-storage", "job-failure-storage");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-failure-storage", "task-job-failure-storage");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-job-failure-storage", "peer-1", 100L, "lease", 900L, 1, ASSIGNMENT_ID));
             try (Connection triggerConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                  Statement statement = triggerConnection.createStatement()) {
@@ -1801,9 +1813,11 @@ class DatabaseManagerTest {
     void jobFailureReplayRequiresEveryRequestedTaskFailureToBeDurable() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-job-failure-replay-classification.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-failure-replay", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-job-failure-replay", "job-failure-replay");
-            assertTrue(db.markJobFailed("job-failure-replay"));
+            submitJob(db, "job-failure-replay", "task-job-failure-replay");
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.COMMITTED,
+                    db.commitJobFailed("job-failure-replay", List.of(), 100L)
+            );
 
             assertEquals(
                     JobStateStore.DurableTransitionOutcome.STALE_STATE,
@@ -1826,10 +1840,8 @@ class DatabaseManagerTest {
     void finalResultOutboxInsertFaultRollsBackTerminalJobState() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-final-outbox-storage.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-final-outbox-storage", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-final-outbox-storage", "job-final-outbox-storage");
-            assertTrue(db.markTaskAssigned("task-final-outbox-storage", "peer-1", 100L));
-            assertTrue(db.markTaskCompleted("task-final-outbox-storage", 200L, 100L, "result"));
+            submitJob(db, "job-final-outbox-storage", "task-final-outbox-storage");
+            complete(db, assign(db, "task-final-outbox-storage", "peer-1", 100L), 200L, 100L, "result");
             try (Connection triggerConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                  Statement statement = triggerConnection.createStatement()) {
                 statement.execute("""
@@ -1866,9 +1878,8 @@ class DatabaseManagerTest {
     void failedFinalResultOutboxFaultRollsBackTasksJobAndAttemptBeforeRetry() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-failed-final-outbox-storage.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-failed-final-outbox-storage", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-failed-final-outbox-storage", "job-failed-final-outbox-storage");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-failed-final-outbox-storage", "task-failed-final-outbox-storage");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-failed-final-outbox-storage",
                     "peer-1",
                     100L,
@@ -1959,15 +1970,8 @@ class DatabaseManagerTest {
     void repeatedTypedFinalOutboxCommitsReturnExactDurableRecord() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-final-outbox-typed-replay.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-final-outbox-typed-replay", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-final-outbox-typed-replay", "job-final-outbox-typed-replay");
-            assertTrue(db.markTaskAssigned("task-final-outbox-typed-replay", "peer-1", 100L));
-            assertTrue(db.markTaskCompleted(
-                    "task-final-outbox-typed-replay",
-                    200L,
-                    100L,
-                    "result"
-            ));
+            submitJob(db, "job-final-outbox-typed-replay", "task-final-outbox-typed-replay");
+            complete(db, assign(db, "task-final-outbox-typed-replay", "peer-1", 100L), 200L, 100L, "result");
             JobResultMessage result = new JobResultMessage(
                     "COORDINATOR",
                     "2026-07-22T00:00:00Z",
@@ -2008,9 +2012,8 @@ class DatabaseManagerTest {
     void concurrentFinalizationCreatesOneTerminalStateAndOneOutbox() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-final-outbox-concurrent.db");
         try (DatabaseManager first = new DatabaseManager(dbPath.toString())) {
-            first.insertJob("job-final-outbox-concurrent", "TEST_TASK", "requester-1", 1);
-            first.insertTask("task-final-outbox-concurrent", "job-final-outbox-concurrent");
-            assertTrue(first.markTaskAssigned(
+            submitJob(first, "job-final-outbox-concurrent", "task-final-outbox-concurrent");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, first.commitTaskAssignment(
                     "task-final-outbox-concurrent",
                     "peer-1",
                     100L,
@@ -2117,10 +2120,8 @@ class DatabaseManagerTest {
     void completedJobOutboxCommitsTerminalStateAndResultMessage() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-completed-outbox-test.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-completed-outbox", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-completed-outbox-0", "job-completed-outbox");
-            assertTrue(db.markTaskAssigned("task-completed-outbox-0", "peer-1", 123L));
-            assertTrue(db.markTaskCompleted("task-completed-outbox-0", 456L, 333L, "result"));
+            submitJob(db, "job-completed-outbox", "task-completed-outbox-0");
+            complete(db, assign(db, "task-completed-outbox-0", "peer-1", 123L), 456L, 333L, "result");
 
             JobResultMessage result = new JobResultMessage(
                     "COORDINATOR",
@@ -2131,13 +2132,13 @@ class DatabaseManagerTest {
                     Map.of("joined", "result"),
                     List.of("result")
             );
-            var outbox = db.markJobCompletedAndEnqueueBrokerOutbox(
+            BrokerOutboxStore.OutboxCommit commit = db.commitJobCompletedAndEnqueueBrokerOutbox(
                     "job-completed-outbox",
                     result.getResultPayload(),
                     jobResultOutboxMessage("requester-1", result)
             );
 
-            assertTrue(outbox.isPresent());
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, commit.outcome());
             DatabaseManager.JobRecord job = db.getJobHistory().getFirst();
             assertEquals("COMPLETED", job.status());
             JobStateStore.CompletedJobResultState completed =
@@ -2161,10 +2162,8 @@ class DatabaseManagerTest {
     void failedJobOutboxCommitsTaskFailuresAndResultMessage() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-failed-outbox-test.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-failed-outbox", "TEST_TASK", "requester-1", 2);
-            db.insertTask("task-failed-outbox-0", "job-failed-outbox");
-            db.insertTask("task-failed-outbox-1", "job-failed-outbox");
-            assertTrue(db.markTaskAssigned("task-failed-outbox-0", "peer-1", 123L));
+            submitJob(db, "job-failed-outbox", "task-failed-outbox-0", "task-failed-outbox-1");
+            assign(db, "task-failed-outbox-0", "peer-1", 123L);
 
             JobResultMessage result = new JobResultMessage(
                     "COORDINATOR",
@@ -2175,7 +2174,7 @@ class DatabaseManagerTest {
                     List.of(),
                     "job failed"
             );
-            var outbox = db.markJobFailedAndEnqueueBrokerOutbox(
+            BrokerOutboxStore.OutboxCommit commit = db.commitJobFailedAndEnqueueBrokerOutbox(
                     "job-failed-outbox",
                     List.of(
                             new BrokerOutboxStore.TaskFailureUpdate(
@@ -2194,7 +2193,7 @@ class DatabaseManagerTest {
                     jobResultOutboxMessage("requester-1", result)
             );
 
-            assertTrue(outbox.isPresent());
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, commit.outcome());
             assertEquals("FAILED", db.getJobHistory().getFirst().status());
             List<DatabaseManager.TaskRecord> tasks = db.getTasksForJob("job-failed-outbox");
             assertEquals(List.of("FAILED", "FAILED"), tasks.stream().map(DatabaseManager.TaskRecord::status).toList());
@@ -2398,10 +2397,8 @@ class DatabaseManagerTest {
                     PeerStatus.CONNECTED,
                     PeerMetricsSnapshot.empty()
             )));
-            db.insertJob("job-retry", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-retry", "job-retry");
-            assertTrue(db.markTaskAssigned("task-retry", "peer-lease", 200L));
-            assertTrue(db.markTaskRetried("task-retry", 1));
+            submitJob(db, "job-retry", "task-retry");
+            retry(db, assign(db, "task-retry", "peer-lease", 200L), "processor failed", 250L);
         } finally {
             db.close();
         }
@@ -2430,7 +2427,7 @@ class DatabaseManagerTest {
         DatabaseManager db = new DatabaseManager(dbPath.toString());
 
         try {
-            assertFalse(db.insertTask("orphan-task", "missing-job"));
+            assertOrphanTaskIsRejected(dbPath);
             assertEquals(0, db.getTasksForJob("missing-job").size());
             assertTrue(tasksTableReferencesJobs(dbPath));
         } finally {
@@ -2444,11 +2441,8 @@ class DatabaseManagerTest {
         DatabaseManager db = new DatabaseManager(dbPath.toString());
 
         try {
-            db.insertJob("job-retry", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-retry", "job-retry");
-            db.markTaskAssigned("task-retry", "peer-1", 123L);
-
-            assertTrue(db.markTaskRetried("task-retry", 1));
+            submitJob(db, "job-retry", "task-retry");
+            retry(db, assign(db, "task-retry", "peer-1", 123L), "processor failed", 200L);
 
             List<DatabaseManager.TaskRecord> tasks = db.getTasksForJob("job-retry");
             assertEquals(1, tasks.size());
@@ -2472,10 +2466,9 @@ class DatabaseManagerTest {
         DatabaseManager db = new DatabaseManager(dbPath.toString());
 
         try {
-            db.insertJob("job-lease", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-lease", "job-lease");
+            submitJob(db, "job-lease", "task-lease");
 
-            assertTrue(db.markTaskAssigned(
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-lease",
                     "peer-1",
                     100L,
@@ -2521,17 +2514,18 @@ class DatabaseManagerTest {
         DatabaseManager db = new DatabaseManager(dbPath.toString());
 
         try {
-            db.insertJob("job-expired-lease", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-expired-lease", "job-expired-lease");
-            assertTrue(db.markTaskAssigned(
+            submitJob(db, "job-expired-lease", "task-expired-lease");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-expired-lease",
                     "peer-1",
                     100L,
                     "COORDINATOR_A",
-                    150L));
+                    150L,
+                    1,
+                    ASSIGNMENT_ID));
 
-            assertFalse(db.releaseExpiredTaskLeaseForResume("task-expired-lease", 149L));
-            assertTrue(db.releaseExpiredTaskLeaseForResume("task-expired-lease", 175L));
+            assertFalse(db.releaseExpiredTaskLeaseForResume("task-expired-lease", 149L, 1));
+            assertTrue(db.releaseExpiredTaskLeaseForResume("task-expired-lease", 175L, 0));
 
             DatabaseManager.TaskRecord task = db.getTasksForJob("job-expired-lease").getFirst();
             assertEquals("PENDING", task.status());
@@ -2559,19 +2553,15 @@ class DatabaseManagerTest {
     void persistsTaskAttemptHistoryAcrossRetryAndRestart() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-attempt-history-test.db");
         DatabaseManager db = new DatabaseManager(dbPath.toString());
+        AssignmentIdentity firstAssignment;
+        AssignmentIdentity secondAssignment;
 
         try {
-            db.insertJob("job-attempts", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-attempts", "job-attempts");
-            assertTrue(db.markTaskAssigned("task-attempts", "peer-1", 100L));
-            assertTrue(db.markTaskRetried(
-                    "task-attempts",
-                    1,
-                    JobStateStore.TaskAttemptOutcome.RETRY_SCHEDULED,
-                    "processor failed",
-                    175L));
-            assertTrue(db.markTaskAssigned("task-attempts", "peer-2", 220L));
-            assertTrue(db.markTaskCompleted("task-attempts", 280L, 60L, "result"));
+            submitJob(db, "job-attempts", "task-attempts");
+            firstAssignment = assign(db, "task-attempts", "peer-1", 100L);
+            retry(db, firstAssignment, "processor failed", 175L);
+            secondAssignment = assign(db, "task-attempts", 2, "peer-2", 220L);
+            complete(db, secondAssignment, 280L, 60L, "result");
         } finally {
             db.close();
         }
@@ -2584,7 +2574,7 @@ class DatabaseManagerTest {
             JobStateStore.TaskAttemptRecord first = attempts.getFirst();
             assertEquals(1, first.attemptNumber());
             assertEquals("peer-1", first.peerId());
-            assertNotNull(first.assignmentId());
+            assertEquals(firstAssignment.assignmentId(), first.assignmentId());
             assertEquals(100L, first.startedAt());
             assertEquals(0L, first.leaseExpiresAt());
             assertEquals(175L, first.finishedAt());
@@ -2595,8 +2585,7 @@ class DatabaseManagerTest {
             JobStateStore.TaskAttemptRecord second = attempts.get(1);
             assertEquals(2, second.attemptNumber());
             assertEquals("peer-2", second.peerId());
-            assertNotNull(second.assignmentId());
-            assertNotEquals(first.assignmentId(), second.assignmentId());
+            assertEquals(secondAssignment.assignmentId(), second.assignmentId());
             assertEquals(220L, second.startedAt());
             assertEquals(280L, second.finishedAt());
             assertEquals(60L, second.durationMs());
@@ -2613,10 +2602,9 @@ class DatabaseManagerTest {
         DatabaseManager db = new DatabaseManager(dbPath.toString());
 
         try {
-            db.insertJob("job-restart-release", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-restart-release", "job-restart-release");
-            assertTrue(db.markTaskAssigned("task-restart-release", "peer-1", 123L));
-            assertTrue(db.resetTaskForResume("task-restart-release"));
+            submitJob(db, "job-restart-release", "task-restart-release");
+            assign(db, "task-restart-release", "peer-1", 123L);
+            assertTrue(db.resetTaskForResume("task-restart-release", 0));
 
             DatabaseManager.TaskRecord task = db.getTasksForJob("job-restart-release").getFirst();
             assertEquals("PENDING", task.status());
@@ -2632,22 +2620,24 @@ class DatabaseManagerTest {
             assertEquals(JobStateStore.TaskAttemptOutcome.RETRY_SCHEDULED, attempt.outcome());
             assertEquals("coordinator_restart", attempt.failureReason());
             assertTrue(attempt.finishedAt() >= 123L);
+
+            assertTrue(db.resetTaskForResume("task-restart-release", 3));
+            assertEquals(3, db.getTasksForJob("job-restart-release").getFirst().attemptNumber());
         } finally {
             db.close();
         }
     }
 
     @Test
-    void markRunningJobsFailedOnStartupClosesRunningAttempts() throws Exception {
+    void markRunningJobFailedOnStartupClosesRunningAttempt() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-startup-failed-attempt-test.db");
         DatabaseManager db = new DatabaseManager(dbPath.toString());
 
         try {
-            db.insertJob("job-startup-fail", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-startup-fail", "job-startup-fail");
-            assertTrue(db.markTaskAssigned("task-startup-fail", "peer-1", 100L));
+            submitJob(db, "job-startup-fail", "task-startup-fail");
+            assign(db, "task-startup-fail", "peer-1", 100L);
 
-            assertEquals(1, db.markRunningJobsFailedOnStartup(250L));
+            assertTrue(db.markRunningJobFailedOnStartup("job-startup-fail", 250L));
 
             List<JobStateStore.TaskAttemptRecord> attempts = db.loadTaskAttempts("job-startup-fail");
             assertEquals(1, attempts.size());
@@ -2669,20 +2659,23 @@ class DatabaseManagerTest {
         String requesterIdentityKey = "resume-public-key";
 
         try {
-            assertTrue(db.insertJobWithTasks(
-                    "job-resume",
-                    "TEST_TASK",
-                    "requester-1",
-                    requesterTokenHash,
-                    requesterIdentityKey,
-                    "csv",
-                    List.of(
-                            new JobStateStore.TaskStartupState("task-job-resume-0", "payload-alpha"),
-                            new JobStateStore.TaskStartupState("task-job-resume-1", "payload-beta")
-                    )
-            ));
-            db.markTaskAssigned("task-job-resume-0", "peer-1", 123L);
-            assertTrue(db.markTaskCompleted("task-job-resume-0", 456L, 333L, "result-alpha"));
+            assertEquals(
+                    JobStateStore.JobSubmissionOutcome.COMMITTED,
+                    db.commitJobSubmission(
+                            "job-resume",
+                            "TEST_TASK",
+                            "requester-1",
+                            requesterTokenHash,
+                            requesterIdentityKey,
+                            "v1:job-resume",
+                            "csv",
+                            List.of(
+                                    new JobStateStore.TaskStartupState("task-job-resume-0", "payload-alpha"),
+                                    new JobStateStore.TaskStartupState("task-job-resume-1", "payload-beta")
+                            )
+                    ).outcome()
+            );
+            complete(db, assign(db, "task-job-resume-0", "peer-1", 123L), 456L, 333L, "result-alpha");
 
             List<JobStateStore.ResumableJobState> jobs = loadedJobs(db);
             assertEquals(1, jobs.size());
@@ -2727,13 +2720,7 @@ class DatabaseManagerTest {
     void recoveryLoadClassifiesNestedTaskReadFailureWithoutReturningPartialSuccess() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-failed-recovery-load.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            assertTrue(db.insertJobWithTasks(
-                    "job-unreadable-tasks",
-                    "TEST_TASK",
-                    "requester-1",
-                    1,
-                    List.of("task-job-unreadable-tasks-0")
-            ));
+            submitJob(db, "job-unreadable-tasks", "task-job-unreadable-tasks-0");
             assertEquals(1, loadedJobs(db).size());
             try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                  Statement statement = connection.createStatement()) {
@@ -2757,23 +2744,28 @@ class DatabaseManagerTest {
         String requesterIdentityKey = "completed-public-key";
 
         try {
-            assertTrue(db.insertJobWithTasks(
-                    "job-completed-result",
-                    "TEST_TASK",
-                    "requester-1",
-                    requesterTokenHash,
-                    requesterIdentityKey,
-                    "csv",
-                    List.of(
-                            new JobStateStore.TaskStartupState("task-job-completed-result-1", "payload-beta"),
-                            new JobStateStore.TaskStartupState("task-job-completed-result-0", "payload-alpha")
-                    )
-            ));
-            assertTrue(db.markTaskAssigned("task-job-completed-result-0", "peer-1", 123L));
-            assertTrue(db.markTaskCompleted("task-job-completed-result-0", 456L, 333L, "result-alpha"));
-            assertTrue(db.markTaskAssigned("task-job-completed-result-1", "peer-2", 789L));
-            assertTrue(db.markTaskCompleted("task-job-completed-result-1", 987L, 198L, "result-beta"));
-            assertTrue(db.markJobCompleted("job-completed-result"));
+            assertEquals(
+                    JobStateStore.JobSubmissionOutcome.COMMITTED,
+                    db.commitJobSubmission(
+                            "job-completed-result",
+                            "TEST_TASK",
+                            "requester-1",
+                            requesterTokenHash,
+                            requesterIdentityKey,
+                            "v1:job-completed-result",
+                            "csv",
+                            List.of(
+                                    new JobStateStore.TaskStartupState("task-job-completed-result-1", "payload-beta"),
+                                    new JobStateStore.TaskStartupState("task-job-completed-result-0", "payload-alpha")
+                            )
+                    ).outcome()
+            );
+            complete(db, assign(db, "task-job-completed-result-0", "peer-1", 123L), 456L, 333L, "result-alpha");
+            complete(db, assign(db, "task-job-completed-result-1", "peer-2", 789L), 987L, 198L, "result-beta");
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.COMMITTED,
+                    db.commitJobCompleted("job-completed-result", null, 1_000L)
+            );
 
             var result = db.loadCompletedJobResult("job-completed-result");
 
@@ -2794,25 +2786,29 @@ class DatabaseManagerTest {
         DatabaseManager db = new DatabaseManager(dbPath.toString());
 
         try {
-            assertTrue(db.insertJobWithTasks(
+            assertEquals(
+                    JobStateStore.JobSubmissionOutcome.COMMITTED,
+                    db.commitJobSubmission(
+                            "job-semantic-result",
+                            "TEXT_ANALYSIS",
+                            "requester-1",
+                            RequesterTokens.hashToken("completed-token"),
+                            "",
+                            "v1:job-semantic-result",
+                            "csv",
+                            List.of(
+                                    new JobStateStore.TaskStartupState("task-job-semantic-result-0", "payload-alpha"),
+                                    new JobStateStore.TaskStartupState("task-job-semantic-result-1", "payload-beta")
+                            )
+                    ).outcome()
+            );
+            complete(db, assign(db, "task-job-semantic-result-0", "peer-1", 123L), 456L, 333L, "result-alpha");
+            complete(db, assign(db, "task-job-semantic-result-1", "peer-2", 789L), 987L, 198L, "result-beta");
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitJobCompleted(
                     "job-semantic-result",
-                    "TEXT_ANALYSIS",
-                    "requester-1",
-                    RequesterTokens.hashToken("completed-token"),
-                    "",
-                    "csv",
-                    List.of(
-                            new JobStateStore.TaskStartupState("task-job-semantic-result-0", "payload-alpha"),
-                            new JobStateStore.TaskStartupState("task-job-semantic-result-1", "payload-beta")
-                    )
+                    Map.of("documentCount", 2, "totalWords", 42),
+                    1_000L
             ));
-            assertTrue(db.markTaskAssigned("task-job-semantic-result-0", "peer-1", 123L));
-            assertTrue(db.markTaskCompleted("task-job-semantic-result-0", 456L, 333L, "result-alpha"));
-            assertTrue(db.markTaskAssigned("task-job-semantic-result-1", "peer-2", 789L));
-            assertTrue(db.markTaskCompleted("task-job-semantic-result-1", 987L, 198L, "result-beta"));
-            assertTrue(db.markJobCompleted("job-semantic-result", Map.of(
-                    "documentCount", 2,
-                    "totalWords", 42)));
 
             var result = db.loadCompletedJobResult("job-semantic-result");
 
@@ -2830,19 +2826,27 @@ class DatabaseManagerTest {
         DatabaseManager db = new DatabaseManager(dbPath.toString());
 
         try {
-            assertTrue(db.insertJobWithTasks(
-                    "job-incomplete-result",
-                    "TEST_TASK",
-                    "requester-1",
-                    "csv",
-                    List.of(
-                            new JobStateStore.TaskStartupState("task-job-incomplete-result-0", "payload-alpha"),
-                            new JobStateStore.TaskStartupState("task-job-incomplete-result-1", "payload-beta")
-                    )
-            ));
-            assertTrue(db.markTaskAssigned("task-job-incomplete-result-0", "peer-1", 123L));
-            assertTrue(db.markTaskCompleted("task-job-incomplete-result-0", 456L, 333L, "result-alpha"));
-            assertFalse(db.markJobCompleted("job-incomplete-result"));
+            assertEquals(
+                    JobStateStore.JobSubmissionOutcome.COMMITTED,
+                    db.commitJobSubmission(
+                            "job-incomplete-result",
+                            "TEST_TASK",
+                            "requester-1",
+                            "",
+                            "",
+                            "v1:job-incomplete-result",
+                            "csv",
+                            List.of(
+                                    new JobStateStore.TaskStartupState("task-job-incomplete-result-0", "payload-alpha"),
+                                    new JobStateStore.TaskStartupState("task-job-incomplete-result-1", "payload-beta")
+                            )
+                    ).outcome()
+            );
+            complete(db, assign(db, "task-job-incomplete-result-0", "peer-1", 123L), 456L, 333L, "result-alpha");
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.STALE_STATE,
+                    db.commitJobCompleted("job-incomplete-result", null, 1_000L)
+            );
             assertEquals("RUNNING", db.getJobHistory().getFirst().status());
 
             assertTrue(db.loadCompletedJobResult("job-incomplete-result").isEmpty());
@@ -2857,16 +2861,22 @@ class DatabaseManagerTest {
         DatabaseManager db = new DatabaseManager(dbPath.toString());
 
         try {
-            db.insertJobWithTasks(
-                    "job-reset",
-                    "TEST_TASK",
-                    "requester-1",
-                    "",
-                    List.of(new JobStateStore.TaskStartupState("task-job-reset-0", "payload"))
+            assertEquals(
+                    JobStateStore.JobSubmissionOutcome.COMMITTED,
+                    db.commitJobSubmission(
+                            "job-reset",
+                            "TEST_TASK",
+                            "requester-1",
+                            "",
+                            "",
+                            "v1:job-reset",
+                            "",
+                            List.of(new JobStateStore.TaskStartupState("task-job-reset-0", "payload"))
+                    ).outcome()
             );
-            db.markTaskAssigned("task-job-reset-0", "peer-1", 123L);
+            assign(db, "task-job-reset-0", "peer-1", 123L);
 
-            assertTrue(db.resetTaskForResume("task-job-reset-0"));
+            assertTrue(db.resetTaskForResume("task-job-reset-0", 1));
 
             DatabaseManager.TaskRecord task = db.getTasksForJob("job-reset").getFirst();
             assertEquals("PENDING", task.status());
@@ -2884,33 +2894,49 @@ class DatabaseManagerTest {
         DatabaseManager db = new DatabaseManager(dbPath.toString());
 
         try {
-            db.insertJob("job-completed", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-completed", "job-completed");
-            assertFalse(db.markTaskCompleted("task-completed", 100L, 10L));
-            assertTrue(db.markTaskAssigned("task-completed", "peer-1", 100L));
-            assertTrue(db.markTaskCompleted("task-completed", 200L, 100L));
-            assertFalse(db.markTaskRetried("task-completed", 1));
-            assertFalse(db.markTaskFailed("task-completed"));
-            assertFalse(db.markTaskAssigned("task-completed", "peer-2", 300L));
+            submitJob(db, "job-completed", "task-completed", "task-still-open");
+            assertEquals(JobStateStore.ResultCommitOutcome.STALE_ASSIGNMENT, db.commitTaskResult(
+                    "task-completed", 1, ASSIGNMENT_ID, "peer-1", 100L, 10L, "too early"));
+            AssignmentIdentity completing = assign(db, "task-completed", "peer-1", 100L);
+            complete(db, completing, 200L, 100L, "result");
+            assertEquals(JobStateStore.DurableTransitionOutcome.STALE_STATE, endAttempt(
+                    db, completing, JobStateStore.TaskAttemptOutcome.RETRY_SCHEDULED, "late", 300L));
+            assertEquals(JobStateStore.DurableTransitionOutcome.STALE_STATE, endAttempt(
+                    db, completing, JobStateStore.TaskAttemptOutcome.TERMINAL_FAILURE, "late", 300L));
+            assertEquals(JobStateStore.DurableTransitionOutcome.STALE_STATE, db.commitTaskAssignment(
+                    "task-completed", "peer-2", 300L, "lease", 900L, 2, SECOND_ASSIGNMENT_ID));
+            assertEquals(JobStateStore.DurableTransitionOutcome.STALE_STATE, db.commitJobFailed(
+                    "job-completed",
+                    List.of(new JobStateStore.TaskFailureUpdate(
+                            "task-completed", JobStateStore.TaskAttemptOutcome.JOB_FAILED, "late", 300L)),
+                    300L
+            ));
+            assertFalse(db.resetTaskForResume("task-completed", 1));
+            assertFalse(db.releaseExpiredTaskLeaseForResume("task-completed", 300L, 1));
 
-            DatabaseManager.TaskRecord completed = db.getTasksForJob("job-completed").getFirst();
+            DatabaseManager.TaskRecord completed = taskById(db.getTasksForJob("job-completed"), "task-completed");
             assertEquals("COMPLETED", completed.status());
             assertEquals("peer-1", completed.assignedPeerId());
             assertEquals(200L, completed.completedAt());
             assertEquals(100L, completed.durationMs());
             assertEquals(0, completed.retryCount());
 
-            db.insertJob("job-failed", "TEST_TASK", "requester-2", 1);
-            db.insertTask("task-failed", "job-failed");
-            assertTrue(db.markTaskFailed("task-failed"));
-            assertFalse(db.markTaskAssigned("task-failed", "peer-3", 400L));
-            assertFalse(db.markTaskCompleted("task-failed", 500L, 100L));
-            assertFalse(db.markTaskRetried("task-failed", 1));
+            submitJob(db, "job-failed", "task-failed");
+            AssignmentIdentity failing = assign(db, "task-failed", "peer-3", 300L);
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, endAttempt(
+                    db, failing, JobStateStore.TaskAttemptOutcome.TERMINAL_FAILURE, "retries used up", 350L));
+            assertEquals(JobStateStore.DurableTransitionOutcome.STALE_STATE, db.commitTaskAssignment(
+                    "task-failed", "peer-3", 400L, "lease", 900L, 2, SECOND_ASSIGNMENT_ID));
+            assertEquals(JobStateStore.ResultCommitOutcome.STALE_ASSIGNMENT, db.commitTaskResult(
+                    "task-failed", 1, failing.assignmentId(), "peer-3", 500L, 200L, "late result"));
+            assertEquals(JobStateStore.DurableTransitionOutcome.STALE_STATE, endAttempt(
+                    db, failing, JobStateStore.TaskAttemptOutcome.RETRY_SCHEDULED, "late", 500L));
 
             DatabaseManager.TaskRecord failed = db.getTasksForJob("job-failed").getFirst();
             assertEquals("FAILED", failed.status());
-            assertNull(failed.assignedPeerId());
-            assertEquals(0, failed.retryCount());
+            assertEquals("peer-3", failed.assignedPeerId());
+            assertEquals(350L, failed.completedAt());
+            assertEquals(1, failed.attemptNumber());
         } finally {
             db.close();
         }
@@ -2922,18 +2948,31 @@ class DatabaseManagerTest {
         DatabaseManager db = new DatabaseManager(dbPath.toString());
 
         try {
-            db.insertJob("job-completed", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-job-completed", "job-completed");
-            assertFalse(db.markJobCompleted("job-completed"));
-            assertTrue(db.markTaskAssigned("task-job-completed", "peer-1", 100L));
-            assertTrue(db.markTaskCompleted("task-job-completed", 200L, 100L, "result"));
+            submitJob(db, "job-completed", "task-job-completed");
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.STALE_STATE,
+                    db.commitJobCompleted("job-completed", null, 50L)
+            );
+            complete(db, assign(db, "task-job-completed", "peer-1", 100L), 200L, 100L, "result");
             assertEquals("FINALIZING", db.getJobHistory().stream()
                     .filter(job -> job.jobId().equals("job-completed"))
                     .findFirst()
                     .orElseThrow()
                     .status());
-            assertTrue(db.markJobCompleted("job-completed"));
-            assertFalse(db.markJobFailed("job-completed"));
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.COMMITTED,
+                    db.commitJobCompleted("job-completed", null, 300L)
+            );
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.STALE_STATE,
+                    db.commitJobFailed("job-completed", List.of(), 400L)
+            );
+            BrokerOutboxStore.OutboxMessage message = jobResultOutboxMessage("requester-1", new JobResultMessage(
+                    "COORDINATOR", "2026-07-22T00:00:00Z", "job-completed", "TEST_TASK", false, List.of()));
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.STALE_STATE,
+                    db.commitJobFailedAndEnqueueBrokerOutbox("job-completed", List.of(), message).outcome()
+            );
 
             DatabaseManager.JobRecord completed = db.getJobHistory().stream()
                     .filter(job -> job.jobId().equals("job-completed"))
@@ -2941,9 +2980,23 @@ class DatabaseManagerTest {
                     .orElseThrow();
             assertEquals("COMPLETED", completed.status());
 
-            db.insertJob("job-failed", "TEST_TASK", "requester-2", 1);
-            assertTrue(db.markJobFailed("job-failed"));
-            assertFalse(db.markJobCompleted("job-failed"));
+            submitJob(db, "job-failed", "task-job-failed");
+            AssignmentIdentity late = assign(db, "task-job-failed", "peer-2", 90L);
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.COMMITTED,
+                    db.commitJobFailed("job-failed", List.of(), 100L)
+            );
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.STALE_STATE,
+                    db.commitJobCompleted("job-failed", null, 200L)
+            );
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.STALE_STATE,
+                    db.commitJobCompletedAndEnqueueBrokerOutbox("job-failed", null, message).outcome()
+            );
+            assertEquals(JobStateStore.ResultCommitOutcome.STALE_ASSIGNMENT, db.commitTaskResult(
+                    "task-job-failed", 1, late.assignmentId(), "peer-2", 210L, 120L, "late result"));
+            assertEquals(List.of(), db.loadPendingBrokerOutbox(10));
 
             DatabaseManager.JobRecord failed = db.getJobHistory().stream()
                     .filter(job -> job.jobId().equals("job-failed"))
@@ -2976,7 +3029,7 @@ class DatabaseManagerTest {
             assertTrue(columnExists(dbPath, "tasks", "lease_expires_at"));
             assertTrue(tableExists(dbPath, "task_attempts"));
             assertEquals(1, db.getTasksForJob("legacy-job").size());
-            assertFalse(db.insertTask("orphan-task", "missing-job"));
+            assertOrphanTaskIsRejected(dbPath);
         } finally {
             db.close();
         }
@@ -3043,16 +3096,20 @@ class DatabaseManagerTest {
     void migratesVersion10CompletedRunningJobToFinalizingIntent() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-v10-finalizing-migration-test.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            assertTrue(db.insertJobWithTasks(
-                    "job-v10-finalizing",
-                    "TEST_TASK",
-                    "requester-1",
-                    RequesterTokens.hashToken("requester-token"),
-                    "",
-                    "",
-                    List.of(new JobStateStore.TaskStartupState("task-v10-finalizing", "payload"))
-            ));
-            assertTrue(db.markTaskAssigned(
+            assertEquals(
+                    JobStateStore.JobSubmissionOutcome.COMMITTED,
+                    db.commitJobSubmission(
+                            "job-v10-finalizing",
+                            "TEST_TASK",
+                            "requester-1",
+                            RequesterTokens.hashToken("requester-token"),
+                            "",
+                            "v1:job-v10-finalizing",
+                            "",
+                            List.of(new JobStateStore.TaskStartupState("task-v10-finalizing", "payload"))
+                    ).outcome()
+            );
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, db.commitTaskAssignment(
                     "task-v10-finalizing",
                     "peer-1",
                     100L,
@@ -3077,6 +3134,7 @@ class DatabaseManagerTest {
 
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
              Statement stmt = conn.createStatement()) {
+            stmt.execute("ALTER TABLE jobs DROP COLUMN request_hash");
             stmt.execute("UPDATE jobs SET status='RUNNING' WHERE job_id='job-v10-finalizing'");
             stmt.execute("UPDATE schema_version SET version=10 WHERE id=1");
         }
@@ -3108,8 +3166,7 @@ class DatabaseManagerTest {
     void rejectsFinalizingJobWithoutCompleteResultBearingTaskSet() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-invalid-finalizing-state.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            db.insertJob("job-invalid-finalizing", "TEST_TASK", "requester-1", 1);
-            db.insertTask("task-invalid-finalizing", "job-invalid-finalizing");
+            submitJob(db, "job-invalid-finalizing", "task-invalid-finalizing");
         }
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
              Statement stmt = conn.createStatement()) {
@@ -3149,39 +3206,62 @@ class DatabaseManagerTest {
     }
 
     @Test
-    void marksRunningJobsAndNonTerminalTasksFailedOnStartup() throws Exception {
+    void marksOnlyTheGivenJobAndItsUnfinishedTasksFailedOnStartup() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-recovery-test.db");
         DatabaseManager db = new DatabaseManager(dbPath.toString());
 
         try {
-            db.insertJob("running-job", "TEST_TASK", "requester-1", 2);
-            db.insertTask("completed-task", "running-job");
-            db.insertTask("assigned-task", "running-job");
-            db.markTaskAssigned("completed-task", "peer-1", 100L);
-            db.markTaskCompleted("completed-task", 200L, 100L);
-            db.markTaskAssigned("assigned-task", "peer-2", 150L);
+            submitJob(db, "running-job", "completed-task", "assigned-task");
+            complete(db, assign(db, "completed-task", "peer-1", 100L), 200L, 100L, null);
+            assign(db, "assigned-task", "peer-2", 150L);
 
-            db.insertJob("completed-job", "TEST_TASK", "requester-2", 1);
-            db.insertTask("completed-job-task", "completed-job");
-            db.markTaskAssigned("completed-job-task", "peer-3", 220L);
-            db.markTaskCompleted("completed-job-task", 250L, 50L, "result");
-            db.markJobCompleted("completed-job");
+            submitJob(db, "completed-job", "completed-job-task");
+            complete(db, assign(db, "completed-job-task", "peer-3", 220L), 250L, 50L, "result");
+            assertEquals(
+                    JobStateStore.DurableTransitionOutcome.COMMITTED,
+                    db.commitJobCompleted("completed-job", null, 300L)
+            );
 
-            assertEquals(1, db.markRunningJobsFailedOnStartup(999L));
+            submitJob(db, "finalizing-job", "finalizing-job-task");
+            complete(db, assign(db, "finalizing-job-task", "peer-4", 310L), 320L, 10L, "result");
+            submitJob(db, "other-job", "other-job-task");
+            assign(db, "other-job-task", "peer-5", 330L);
+
+            assertTrue(db.markRunningJobFailedOnStartup("running-job", 999L));
+            assertTrue(db.markRunningJobFailedOnStartup("finalizing-job", 999L));
+            assertFalse(db.markRunningJobFailedOnStartup("completed-job", 999L));
+            assertFalse(db.markRunningJobFailedOnStartup("missing-job", 999L));
+
+            assertEquals(
+                    Map.of(
+                            "running-job", "FAILED",
+                            "finalizing-job", "FAILED",
+                            "completed-job", "COMPLETED",
+                            "other-job", "RUNNING"
+                    ),
+                    db.getJobHistory().stream().collect(Collectors.toMap(
+                            DatabaseManager.JobRecord::jobId,
+                            DatabaseManager.JobRecord::status
+                    ))
+            );
+            assertEquals("COMPLETED", db.getTasksForJob("finalizing-job").getFirst().status());
+            assertEquals("ASSIGNED", db.getTasksForJob("other-job").getFirst().status());
+            assertEquals(
+                    JobStateStore.TaskAttemptOutcome.RUNNING,
+                    db.loadTaskAttempts("other-job").getFirst().outcome()
+            );
 
             DatabaseManager.JobRecord runningJob = db.getJobHistory().stream()
                     .filter(job -> job.jobId().equals("running-job"))
                     .findFirst()
                     .orElseThrow();
-            assertEquals("FAILED", runningJob.status());
             assertEquals(999L, runningJob.completedAt());
 
             DatabaseManager.JobRecord completedJob = db.getJobHistory().stream()
                     .filter(job -> job.jobId().equals("completed-job"))
                     .findFirst()
                     .orElseThrow();
-            assertEquals("COMPLETED", completedJob.status());
-            assertTrue(completedJob.completedAt() > 0L);
+            assertEquals(300L, completedJob.completedAt());
 
             List<DatabaseManager.TaskRecord> runningTasks = db.getTasksForJob("running-job");
             DatabaseManager.TaskRecord completedTask = runningTasks.stream()
@@ -3202,29 +3282,93 @@ class DatabaseManagerTest {
         }
     }
 
-    @Test
-    void rollsBackAtomicJobStartupWhenTaskInsertFails() throws Exception {
-        Path dbPath = tempDir.resolve("taskflow-startup-rollback-test.db");
-        DatabaseManager db = new DatabaseManager(dbPath.toString());
+    /** Stores a job with tasks that have no input. */
+    private static void submitJob(DatabaseManager db, String jobId, String... taskIds) {
+        assertEquals(
+                JobStateStore.JobSubmissionOutcome.COMMITTED,
+                db.commitJobSubmission(
+                        jobId,
+                        "TEST_TASK",
+                        "requester-1",
+                        "",
+                        "",
+                        "v1:" + jobId,
+                        "",
+                        Arrays.stream(taskIds)
+                                .map(taskId -> new JobStateStore.TaskStartupState(taskId, null))
+                                .toList()
+                ).outcome()
+        );
+    }
 
-        try {
-            db.insertJob("existing-job", "TEST_TASK", "requester-1", 1);
-            db.insertTask("duplicate-task", "existing-job");
+    /** Gives a task its first assignment, without a lease. */
+    private static AssignmentIdentity assign(DatabaseManager db,
+                                             String taskId,
+                                             String peerId,
+                                             long startedAt) {
+        return assign(db, taskId, 1, peerId, startedAt);
+    }
 
-            assertFalse(db.insertJobWithTasks(
-                    "new-job",
-                    "TEST_TASK",
-                    "requester-2",
-                    1,
-                    List.of("duplicate-task")
-            ));
+    private static AssignmentIdentity assign(DatabaseManager db,
+                                             String taskId,
+                                             int attemptNumber,
+                                             String peerId,
+                                             long startedAt) {
+        String assignmentId = UUID.nameUUIDFromBytes(
+                (taskId + "#" + attemptNumber).getBytes(StandardCharsets.UTF_8)
+        ).toString();
+        assertEquals(
+                JobStateStore.DurableTransitionOutcome.COMMITTED,
+                db.commitTaskAssignment(taskId, peerId, startedAt, "", 0L, attemptNumber, assignmentId)
+        );
+        return new AssignmentIdentity(taskId, attemptNumber, assignmentId, peerId, 0L);
+    }
 
-            assertTrue(db.getJobHistory().stream().noneMatch(job -> job.jobId().equals("new-job")));
-            assertEquals(0, db.getTasksForJob("new-job").size());
-            assertEquals(1, db.getTasksForJob("existing-job").size());
-        } finally {
-            db.close();
-        }
+    private static void complete(DatabaseManager db,
+                                 AssignmentIdentity assignment,
+                                 long completedAt,
+                                 long durationMs,
+                                 Object result) {
+        assertEquals(
+                JobStateStore.ResultCommitOutcome.COMMITTED,
+                db.commitTaskResult(
+                        assignment.taskId(),
+                        assignment.attemptNumber(),
+                        assignment.assignmentId(),
+                        assignment.workerId(),
+                        completedAt,
+                        durationMs,
+                        result
+                )
+        );
+    }
+
+    private static void retry(DatabaseManager db,
+                              AssignmentIdentity assignment,
+                              String reason,
+                              long finishedAt) {
+        assertEquals(
+                JobStateStore.DurableTransitionOutcome.COMMITTED,
+                endAttempt(db, assignment, JobStateStore.TaskAttemptOutcome.RETRY_SCHEDULED, reason, finishedAt)
+        );
+    }
+
+    private static JobStateStore.DurableTransitionOutcome endAttempt(
+            DatabaseManager db,
+            AssignmentIdentity assignment,
+            JobStateStore.TaskAttemptOutcome outcome,
+            String reason,
+            long finishedAt) {
+        return db.commitAssignedTaskFailure(
+                assignment.taskId(),
+                assignment.attemptNumber(),
+                assignment.assignmentId(),
+                assignment.workerId(),
+                1,
+                outcome,
+                reason,
+                finishedAt
+        );
     }
 
     private static List<JobStateStore.ResumableJobState> loadedJobs(DatabaseManager db) {
@@ -3466,6 +3610,17 @@ class DatabaseManagerTest {
                 )
             """);
             stmt.execute("INSERT INTO schema_version(id, version, applied_at) VALUES(1, 999, 100)");
+        }
+    }
+
+    private static void assertOrphanTaskIsRejected(Path dbPath) throws Exception {
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("PRAGMA foreign_keys=ON");
+            SQLException refused = assertThrows(SQLException.class, () -> stmt.execute(
+                    "INSERT INTO tasks(task_id, job_id) VALUES('orphan-task', 'missing-job')"
+            ));
+            assertTrue(refused.getMessage().contains("FOREIGN KEY"), refused.getMessage());
         }
     }
 

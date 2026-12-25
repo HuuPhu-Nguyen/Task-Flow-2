@@ -308,11 +308,8 @@ Persistence and recovery:
 - `running_job_resumed` and scheduler `job_resumed` record rebuildable
   `RUNNING` or `FINALIZING` jobs restored at startup. The first event retains
   its compatibility name for both nonterminal durable states.
-- `running_job_not_resumable`,
-  `non_resumable_running_jobs_marked_failed`,
-  `abandoned_jobs_marked_failed`, and
-  `abandoned_job_reconciliation_failed` record recovery decisions that prevent
-  silent history drift.
+- `running_job_not_resumable` and `non_resumable_running_jobs_marked_failed`
+  record recovery decisions that prevent silent history drift.
 - `scheduler_persistence_failed` records post-start persistence writes that
   fail during scheduler state transitions.
 - `scheduler_durable_transition_replayed` records an exact

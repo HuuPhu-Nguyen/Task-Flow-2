@@ -98,7 +98,6 @@ public abstract class PersistenceContractTest {
                     JobStateStore.JobSubmissionOutcome.NEW_SUBMISSION,
                     inspectJob(state, "job-rolled-back", "v1:rolled-back").outcome()
             );
-            assertFalse(state.hasJob("job-rolled-back"));
             assertNull(findJob(state, "job-rolled-back"));
 
             assertEquals(

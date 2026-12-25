@@ -6,6 +6,7 @@ import protocol.JobResultMessage;
 import protocol.TaskAssignMessage;
 import server.db.BrokerOutboxStore;
 import server.db.DatabaseManager;
+import server.db.JobStateStore;
 import server.scheduler.BrokerOutboxPublisher;
 import transport.TransportRoute;
 
@@ -14,7 +15,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -149,14 +149,23 @@ class RabbitMqOutboxReplayerTest {
         Path dbPath = tempDir.resolve("assignment-replay.db");
         BrokerOutboxStore.CommittedTaskAssignment committed;
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
-            assertTrue(db.insertJob("job-replay", "TEST_TASK", "requester-1", 1));
-            assertTrue(db.insertTask("task-replay-0", "job-replay"));
-            committed = db.createTaskAssignmentAndEnqueueBrokerOutbox(
+            assertEquals(JobStateStore.JobSubmissionOutcome.COMMITTED, db.commitJobSubmission(
+                    "job-replay",
+                    "TEST_TASK",
+                    "requester-1",
+                    "",
+                    "",
+                    "v1:job-replay",
+                    "",
+                    List.of(new JobStateStore.TaskStartupState("task-replay-0", "payload"))
+            ).outcome());
+            BrokerOutboxStore.TaskAssignmentCommit commit = db.commitTaskAssignmentAndEnqueueBrokerOutbox(
                     "task-replay-0",
                     "peer-1",
                     100L,
                     "coordinator-1",
                     500L,
+                    "550e8400-e29b-41d4-a716-446655440000",
                     new BrokerOutboxStore.OutboxMessage(
                             TransportRoute.TASK_ASSIGN,
                             "peer-1",
@@ -171,7 +180,9 @@ class RabbitMqOutboxReplayerTest {
                                     ""
                             )
                     )
-            ).orElseThrow();
+            );
+            assertEquals(JobStateStore.DurableTransitionOutcome.COMMITTED, commit.outcome());
+            committed = commit.assignment();
         }
 
         try (DatabaseManager reopened = new DatabaseManager(dbPath.toString())) {
@@ -322,12 +333,7 @@ class RabbitMqOutboxReplayerTest {
         }
 
         @Override
-        public Optional<OutboxRecord> enqueueBrokerOutbox(OutboxMessage message) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public Optional<CommittedTaskAssignment> createTaskAssignmentAndEnqueueBrokerOutbox(
+        public TaskAssignmentCommit commitTaskAssignmentAndEnqueueBrokerOutbox(
                 String taskId,
                 String peerId,
                 long startedAt,
@@ -335,21 +341,21 @@ class RabbitMqOutboxReplayerTest {
                 long leaseExpiresAt,
                 String assignmentId,
                 OutboxMessage messageTemplate) {
-            throw new UnsupportedOperationException();
+            throw new UnsupportedOperationException("commitTaskAssignmentAndEnqueueBrokerOutbox");
         }
 
         @Override
-        public Optional<OutboxRecord> markJobCompletedAndEnqueueBrokerOutbox(String jobId,
-                                                                             Object resultPayload,
-                                                                             OutboxMessage message) {
-            throw new UnsupportedOperationException();
+        public OutboxCommit commitJobCompletedAndEnqueueBrokerOutbox(String jobId,
+                                                                     Object resultPayload,
+                                                                     OutboxMessage message) {
+            throw new UnsupportedOperationException("commitJobCompletedAndEnqueueBrokerOutbox");
         }
 
         @Override
-        public Optional<OutboxRecord> markJobFailedAndEnqueueBrokerOutbox(String jobId,
-                                                                          Collection<TaskFailureUpdate> taskFailures,
-                                                                          OutboxMessage message) {
-            throw new UnsupportedOperationException();
+        public OutboxCommit commitJobFailedAndEnqueueBrokerOutbox(String jobId,
+                                                                  Collection<TaskFailureUpdate> taskFailures,
+                                                                  OutboxMessage message) {
+            throw new UnsupportedOperationException("commitJobFailedAndEnqueueBrokerOutbox");
         }
 
         @Override
@@ -365,6 +371,11 @@ class RabbitMqOutboxReplayerTest {
             return PendingOutboxCount.counted(records.stream()
                     .filter(record -> !publishedIds.contains(record.outboxId()))
                     .count());
+        }
+
+        @Override
+        public PendingOutboxMetrics observePendingBrokerOutbox() {
+            throw new UnsupportedOperationException("observePendingBrokerOutbox");
         }
 
         @Override

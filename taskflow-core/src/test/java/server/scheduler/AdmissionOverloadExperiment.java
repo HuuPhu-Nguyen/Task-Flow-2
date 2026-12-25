@@ -6,7 +6,6 @@ import protocol.AdmissionRejection;
 import protocol.JobResultMessage;
 import protocol.JobSubmitMessage;
 import protocol.TaskAssignMessage;
-import server.db.JobStateStore;
 import server.model.MessageEnvelope;
 import server.registry.InMemoryPeerRegistry;
 import server.registry.PeerInfo;
@@ -201,7 +200,8 @@ class AdmissionOverloadExperiment {
         }
     }
 
-    private static final class CountingJobStateStore implements JobStateStore {
+    /** Counts accepted jobs and keeps nothing else, so that it adds no heap of its own. */
+    private static final class CountingJobStateStore extends InMemoryJobStateStore {
         private final AtomicLong commits = new AtomicLong();
         private final java.util.concurrent.CountDownLatch acceptedCommits;
 
@@ -210,16 +210,7 @@ class AdmissionOverloadExperiment {
         }
 
         @Override
-        public JobSubmissionDecision inspectJobSubmission(
-                String jobId,
-                String requesterTokenHash,
-                String requesterIdentityKey,
-                String requestHash) {
-            return JobSubmissionDecision.newSubmission();
-        }
-
-        @Override
-        public JobSubmissionDecision commitJobSubmission(
+        public synchronized JobSubmissionDecision commitJobSubmission(
                 String jobId,
                 String taskType,
                 String requesterId,
@@ -239,70 +230,6 @@ class AdmissionOverloadExperiment {
 
         long commitCount() {
             return commits.get();
-        }
-
-        @Override
-        public boolean insertJobWithTasks(
-                String jobId,
-                String taskType,
-                String requesterId,
-                int fileCount,
-                Collection<String> taskIds) {
-            return true;
-        }
-
-        @Override
-        public boolean insertJob(String jobId, String taskType, String requesterId, int fileCount) {
-            return true;
-        }
-
-        @Override
-        public boolean insertTask(String taskId, String jobId) {
-            return true;
-        }
-
-        @Override
-        public boolean markTaskAssigned(String taskId, String peerId, long startedAt) {
-            return true;
-        }
-
-        @Override
-        public boolean markTaskCompleted(String taskId, long completedAt, long durationMs) {
-            return true;
-        }
-
-        @Override
-        public boolean markTaskRetried(String taskId, int retryCount) {
-            return true;
-        }
-
-        @Override
-        public DurableTransitionOutcome extendTaskLease(String taskId,
-                                                        int attemptNumber,
-                                                        String assignmentId,
-                                                        String assignedPeerId,
-                                                        long leaseExpiresAt) {
-            return DurableTransitionOutcome.STORAGE_FAILURE;
-        }
-
-        @Override
-        public boolean markTaskFailed(String taskId) {
-            return true;
-        }
-
-        @Override
-        public boolean markJobCompleted(String jobId) {
-            return true;
-        }
-
-        @Override
-        public boolean markJobFailed(String jobId) {
-            return true;
-        }
-
-        @Override
-        public int markRunningJobsFailedOnStartup(long completedAt) {
-            return 0;
         }
     }
 }

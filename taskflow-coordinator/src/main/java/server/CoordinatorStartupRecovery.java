@@ -28,30 +28,6 @@ final class CoordinatorStartupRecovery {
     private CoordinatorStartupRecovery() {
     }
 
-    static boolean reconcileAbandonedJobs(JobStateStore store) {
-        return reconcileAbandonedJobs(store, SystemTaskFlowClock.INSTANCE);
-    }
-
-    static boolean reconcileAbandonedJobs(JobStateStore store, TaskFlowClock clock) {
-        return reconcileAbandonedJobs(
-                store,
-                Objects.requireNonNull(clock, "clock").nowEpochMillis()
-        );
-    }
-
-    static boolean reconcileAbandonedJobs(JobStateStore store, long completedAt) {
-        int failedJobs = store.markRunningJobsFailedOnStartup(completedAt);
-        if (failedJobs > 0) {
-            LOGGER.warn("event=abandoned_jobs_marked_failed count={}", failedJobs);
-            return true;
-        }
-        if (failedJobs < 0) {
-            LOGGER.error("event=abandoned_job_reconciliation_failed");
-            return false;
-        }
-        return true;
-    }
-
     static RecoveryResult recoverPersistedJobs(JobStateStore store) {
         return recoverPersistedJobs(
                 store,

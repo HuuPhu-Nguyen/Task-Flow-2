@@ -441,10 +441,8 @@ terminalize an `ASSIGNED` task; that assigned branch is T4b with attempt outcome
 - **Forbidden transitions:** no accepted response, active projection, or task
   dispatch may precede successful durable creation when SQLite is enabled.
 
-`DatabaseManager.insertJob(...)` and `insertTask(...)` remain low-level
-compatibility/store-fixture operations. Calling either one alone does not meet
-J0's runtime acceptance boundary; production scheduler startup uses the atomic
-job-plus-task operation.
+`commitJobSubmission(...)` is the only store operation that creates jobs and
+tasks. It stores the job and all its tasks in one transaction.
 
 ### J1 — Finish successfully: `FINALIZING -> COMPLETED`
 
@@ -604,26 +602,22 @@ different transition IDs.
 | `RecoveryService.restoreJobs(...)` all-completed branch | J1 orchestration |
 | `RecoveryService.restoreJobs(...)` terminal-failure branch | J2 orchestration |
 | `JobCompletionService.abandonIfResultDeliveryExhausted(...)` | delivery-state cleanup after already committed J1/J2; no lifecycle edge |
-| [`DatabaseManager.insertJobWithTasks(...)`](../taskflow-persistence-sqlite/src/main/java/server/db/DatabaseManager.java) job row | J0 |
-| `DatabaseManager.insertJob(...)` low-level job-row bootstrap | J0 storage state; not runtime acceptance by itself |
-| `DatabaseManager.insertJobWithTasks(...)` / `insertTask(...)` task rows | T0 |
-| `DatabaseManager.commitTaskAssignment(...)` / compatibility `markTaskAssigned(...)` / `markTaskAssignedInCurrentTransaction(...)` | T1 |
-| `DatabaseManager.commitTaskAssignmentAndEnqueueBrokerOutbox(...)` / compatibility `createTaskAssignmentAndEnqueueBrokerOutbox(...)` | T1 plus assignment outbox intent |
+| [`DatabaseManager.commitJobSubmission(...)`](../taskflow-persistence-sqlite/src/main/java/server/db/DatabaseManager.java) job row | J0 |
+| `DatabaseManager.commitJobSubmission(...)` task rows | T0 |
+| `DatabaseManager.commitTaskAssignment(...)` / `markTaskAssignedInCurrentTransaction(...)` | T1 |
+| `DatabaseManager.commitTaskAssignmentAndEnqueueBrokerOutbox(...)` / `createTaskAssignmentAndEnqueueBrokerOutbox(...)` | T1 plus assignment outbox intent |
 | `DatabaseManager.extendTaskLease(...)` | lease extension; no lifecycle edge |
-| `DatabaseManager.markTaskCompleted(...)` / `commitTaskResult(...)` | T2, plus atomic `RUNNING -> FINALIZING` intent when the complete result set commits |
-| `DatabaseManager.commitAssignedTaskFailure(...)` retry/dispatch branch / compatibility `markTaskRetried(...)` | T3 |
-| `DatabaseManager.commitAssignedTaskFailure(...)` terminal branch / compatibility `markTaskFailed(...)` | T4a |
+| `DatabaseManager.commitTaskResult(...)` | T2, plus atomic `RUNNING -> FINALIZING` intent when the complete result set commits |
+| `DatabaseManager.commitAssignedTaskFailure(...)` retry/dispatch branch | T3 |
+| `DatabaseManager.commitAssignedTaskFailure(...)` terminal branch | T4a |
 | `DatabaseManager.markTaskFailedInCurrentTransaction(...)` from assigned with `JOB_FAILED` | T4b |
 | `DatabaseManager.markTaskFailedInCurrentTransaction(...)` from pending | T5 |
-| `DatabaseManager.commitJobCompleted(...)` / compatibility `markJobCompleted(...)` / `markJobCompletedInCurrentTransaction(...)` | J1 |
-| `DatabaseManager.commitJobCompletedAndEnqueueBrokerOutbox(...)` / compatibility `markJobCompletedAndEnqueueBrokerOutbox(...)` | J1 plus final-result outbox intent |
+| `DatabaseManager.commitJobCompleted(...)` / `markJobCompletedInCurrentTransaction(...)` | J1 |
+| `DatabaseManager.commitJobCompletedAndEnqueueBrokerOutbox(...)` / `markJobCompletedAndEnqueueBrokerOutbox(...)` | J1 plus final-result outbox intent |
 | `DatabaseManager.commitJobFailed(...)` task branches | T4b/T5 atomically with J2 |
-| `DatabaseManager.commitJobFailed(...)` / compatibility `markJobFailed(...)` job branch | J2 |
-| `DatabaseManager.commitJobFailedAndEnqueueBrokerOutbox(...)` / compatibility `markJobFailedAndEnqueueBrokerOutbox(...)` task branches | T4b/T5 atomically with J2 and outbox intent |
-| `DatabaseManager.commitJobFailedAndEnqueueBrokerOutbox(...)` / compatibility `markJobFailedAndEnqueueBrokerOutbox(...)` job branch | J2 plus final-result outbox intent |
-| `DatabaseManager.markRunningJobsFailedOnStartup(...)` assigned-task branch | T4b |
-| `DatabaseManager.markRunningJobsFailedOnStartup(...)` pending-task branch | T5 |
-| `DatabaseManager.markRunningJobsFailedOnStartup(...)` job branch | J2 |
+| `DatabaseManager.commitJobFailed(...)` job branch | J2 |
+| `DatabaseManager.commitJobFailedAndEnqueueBrokerOutbox(...)` / `markJobFailedAndEnqueueBrokerOutbox(...)` task branches | T4b/T5 atomically with J2 and outbox intent |
+| `DatabaseManager.commitJobFailedAndEnqueueBrokerOutbox(...)` / `markJobFailedAndEnqueueBrokerOutbox(...)` job branch | J2 plus final-result outbox intent |
 | `DatabaseManager.markRunningJobFailedOnStartup(...)` assigned-task branch | T4b |
 | `DatabaseManager.markRunningJobFailedOnStartup(...)` pending-task branch | T5 |
 | `DatabaseManager.markRunningJobFailedOnStartup(...)` job branch | J2 |
@@ -692,8 +686,7 @@ never one ambiguous edge.
   aggregation from that durable input set.
 - The legacy `TaskUnit.markCompletedBy(peer)` and
   `EmbarrassinglyParallelJob.recordResult(...)` projection helpers do not take
-  a caller-supplied generation tuple, and the low-level
-  `DatabaseManager.markTaskCompleted(...)` wrapper loads the current tuple.
+  a caller-supplied generation tuple.
   The supported scheduler result path uses `commitTaskResult(...)` followed by
   the exact `markCompletedBy(peer, attempt, assignment, time)` overload; the
   compatibility helpers are not authoritative commit entry points.
