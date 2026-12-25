@@ -20,10 +20,10 @@ Maven, JUnit 5, and Testcontainers.
 **How it was tested**
 
 - A [100,000-task run](docs/reports/correctness-chaos.md) with duplicate
-  messages, late results, dropped connections, and a restart of both RabbitMQ and
-  the coordinator near its end. Every task completed, and no outdated result was
-  accepted. The run took under 17 minutes with four executors inside one test
-  program.
+  messages, late results, and dropped connections. RabbitMQ restarted after one
+  third of the tasks and the coordinator after two thirds. Every task completed,
+  and no outdated result was accepted. The run took about 12 minutes with four
+  executors inside one test program.
 - A [speed test](docs/reports/scaling.md) without failures. Four executor
   processes completed about 165 small tasks per second for one minute, and about
   150 per second over an 11-minute run of 100,000 tasks. Both tests used one
