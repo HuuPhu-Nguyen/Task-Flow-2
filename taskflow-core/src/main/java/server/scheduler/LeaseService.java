@@ -149,10 +149,10 @@ final class LeaseService {
 
     private JobStateStore.DurableTransitionOutcome persistExtension(TaskUnit<?> task,
                                                                     Extension extension) {
-        JobStateStore store = persistence.store();
-        if (store == null || extension.leaseExpiresAtMillis() <= task.getLeaseExpiresAtMillis()) {
+        if (extension.leaseExpiresAtMillis() <= task.getLeaseExpiresAtMillis()) {
             return JobStateStore.DurableTransitionOutcome.COMMITTED;
         }
+        JobStateStore store = persistence.store();
         AssignmentIdentity assignment = extension.assignment();
         return persistence.record(
                 "extendTaskLease",

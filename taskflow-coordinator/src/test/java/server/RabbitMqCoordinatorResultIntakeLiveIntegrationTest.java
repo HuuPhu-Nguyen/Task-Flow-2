@@ -5,7 +5,9 @@ import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import protocol.TaskResultMessage;
+import server.db.DatabaseManager;
 import server.model.MessageEnvelope;
 import server.rabbitmq.RabbitMqSchedulerOutput;
 import server.registry.InMemoryPeerRegistry;
@@ -18,6 +20,7 @@ import transport.rabbitmq.RabbitMqTopology;
 import transport.rabbitmq.RabbitMqTransport;
 import transport.rabbitmq.RabbitMqTransportConfig;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
@@ -33,6 +36,9 @@ class RabbitMqCoordinatorResultIntakeLiveIntegrationTest {
     private static final String LIVE_TEST_ENV = "TASKFLOW_RABBITMQ_LIVE_TEST";
     private static final int RESULT_COUNT = 5;
 
+    @TempDir
+    Path tempDir;
+
     @Test
     void resultsWaitInRabbitMqUntilTheMailboxHasRoom() throws Exception {
         Assumptions.assumeTrue(liveTestEnabled(),
@@ -40,7 +46,8 @@ class RabbitMqCoordinatorResultIntakeLiveIntegrationTest {
 
         RabbitMqTransportConfig config = liveConfig();
         RabbitMqTopology topology = new RabbitMqTopology(config);
-        try (RabbitMqTransport transport = new RabbitMqTransport(config)) {
+        try (DatabaseManager db = new DatabaseManager(tempDir.resolve("result-intake.db").toString());
+             RabbitMqTransport transport = new RabbitMqTransport(config)) {
             transport.declareTopology();
             for (int index = 1; index <= RESULT_COUNT; index++) {
                 assertTrue(transport.publish(new OutboundTransportMessage(
@@ -55,7 +62,7 @@ class RabbitMqCoordinatorResultIntakeLiveIntegrationTest {
             TaskScheduler scheduler = new TaskScheduler(
                     mailbox,
                     new InMemoryPeerRegistry(),
-                    null,
+                    db,
                     new RabbitMqSchedulerOutput(transport),
                     SchedulerConfig.defaults()
             );

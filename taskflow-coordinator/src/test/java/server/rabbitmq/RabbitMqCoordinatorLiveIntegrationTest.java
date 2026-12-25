@@ -79,7 +79,8 @@ class RabbitMqCoordinatorLiveIntegrationTest {
         try {
             cleanup(config, topology, peerId);
 
-            try (RabbitMqTransport coordinatorTransport = new RabbitMqTransport(config);
+            try (DatabaseManager db = new DatabaseManager(tempDir.resolve(token + ".db").toString());
+                 RabbitMqTransport coordinatorTransport = new RabbitMqTransport(config);
                  RabbitMqTransport peerTransport = new RabbitMqTransport(config)) {
                 coordinatorTransport.declareTopology();
 
@@ -90,7 +91,7 @@ class RabbitMqCoordinatorLiveIntegrationTest {
                 TaskScheduler scheduler = new TaskScheduler(
                         schedulerMailbox,
                         registry,
-                        null,
+                        db,
                         new ObservedSchedulerOutput(
                                 new RabbitMqSchedulerOutput(coordinatorTransport),
                                 jobResultSendCompleted,
@@ -232,7 +233,8 @@ class RabbitMqCoordinatorLiveIntegrationTest {
         try {
             cleanup(transportConfig, topology, peerId);
 
-            try (RabbitMqTransport coordinatorTransport =
+            try (DatabaseManager db = new DatabaseManager(tempDir.resolve(token + ".db").toString());
+                 RabbitMqTransport coordinatorTransport =
                          new RabbitMqTransport(transportConfig);
                  RabbitMqTransport peerTransport = new RabbitMqTransport(transportConfig)) {
                 coordinatorTransport.declareTopology();
@@ -253,7 +255,7 @@ class RabbitMqCoordinatorLiveIntegrationTest {
                 scheduler = new TaskScheduler(
                         mailbox,
                         registry,
-                        null,
+                        db,
                         output,
                         schedulerConfig
                 );

@@ -290,27 +290,25 @@ final class AssignmentService {
         }
 
         JobStateStore store = persistence.store();
-        if (store != null) {
-            JobStateStore.DurableTransitionOutcome durableOutcome = persistence.record(
-                    "commitTaskAssignment",
-                    job.getJobId(),
-                    task.getTaskId(),
-                    store.commitTaskAssignment(
-                            task.getTaskId(),
-                            peer.getNodeId(),
-                            startedAt,
-                            leaseOwnerId,
-                            leaseExpiresAt,
-                            assignmentIdentity.attemptNumber(),
-                            assignmentIdentity.assignmentId()
-                    )
-            );
-            if (!durableOutcome.projectionAllowed()) {
-                if (durableStorageFailed(durableOutcome)) {
-                    jobCompletions.failJob(job, persistence.failureReason("markTaskAssigned"));
-                }
-                return false;
+        JobStateStore.DurableTransitionOutcome durableOutcome = persistence.record(
+                "commitTaskAssignment",
+                job.getJobId(),
+                task.getTaskId(),
+                store.commitTaskAssignment(
+                        task.getTaskId(),
+                        peer.getNodeId(),
+                        startedAt,
+                        leaseOwnerId,
+                        leaseExpiresAt,
+                        assignmentIdentity.attemptNumber(),
+                        assignmentIdentity.assignmentId()
+                )
+        );
+        if (!durableOutcome.projectionAllowed()) {
+            if (durableStorageFailed(durableOutcome)) {
+                jobCompletions.failJob(job, persistence.failureReason("markTaskAssigned"));
             }
+            return false;
         }
 
         if (!task.markAssigned(assignmentIdentity, startedAt, leaseOwnerId)) {
@@ -344,23 +342,21 @@ final class AssignmentService {
             output.sendTask(peer, message);
         } catch (Exception e) {
             long failedAt = clock.nowEpochMillis();
-            JobStateStore.DurableTransitionOutcome releaseOutcome = store == null
-                    ? JobStateStore.DurableTransitionOutcome.COMMITTED
-                    : persistence.record(
-                            "commitAssignedTaskFailure:dispatch",
-                            job.getJobId(),
+            JobStateStore.DurableTransitionOutcome releaseOutcome = persistence.record(
+                    "commitAssignedTaskFailure:dispatch",
+                    job.getJobId(),
+                    task.getTaskId(),
+                    store.commitAssignedTaskFailure(
                             task.getTaskId(),
-                            store.commitAssignedTaskFailure(
-                                    task.getTaskId(),
-                                    assignmentIdentity.attemptNumber(),
-                                    assignmentIdentity.assignmentId(),
-                                    assignmentIdentity.workerId(),
-                                    task.getRetryCount(),
-                                    JobStateStore.TaskAttemptOutcome.DISPATCH_FAILED,
-                                    e.getMessage(),
-                                    failedAt
-                            )
-                    );
+                            assignmentIdentity.attemptNumber(),
+                            assignmentIdentity.assignmentId(),
+                            assignmentIdentity.workerId(),
+                            task.getRetryCount(),
+                            JobStateStore.TaskAttemptOutcome.DISPATCH_FAILED,
+                            e.getMessage(),
+                            failedAt
+                    )
+            );
             if (!releaseOutcome.projectionAllowed()) {
                 if (durableStorageFailed(releaseOutcome)) {
                     jobCompletions.failJob(

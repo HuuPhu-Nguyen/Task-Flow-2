@@ -225,7 +225,7 @@ class AssignmentServiceBatchTest {
         private Fixture(SchedulerConfig config, InMemoryPeerRegistry registry) {
             clock = new MutableClock(1_000L);
             SchedulerEventLog events = new SchedulerEventLog(clock, "COORDINATOR_TEST");
-            SchedulerPersistence persistence = new SchedulerPersistence(null, events);
+            SchedulerPersistence persistence = new SchedulerPersistence(new InMemoryJobStateStore(), events);
             SchedulerMetrics metrics = new SchedulerMetrics();
             SchedulerOutboxService outbox = new SchedulerOutboxService(
                     persistence,

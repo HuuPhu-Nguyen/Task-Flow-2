@@ -144,9 +144,6 @@ final class AttemptService {
             String failureReason,
             long finishedAt) {
         JobStateStore store = persistence.store();
-        if (store == null) {
-            return JobStateStore.DurableTransitionOutcome.COMMITTED;
-        }
         String reason = failureReason == null || failureReason.isBlank() ? "task_failed" : failureReason;
         String operation = outcome == TaskUnit.FailureOutcome.TERMINAL_FAILURE
                 ? "commitAssignedTaskFailure:terminal"

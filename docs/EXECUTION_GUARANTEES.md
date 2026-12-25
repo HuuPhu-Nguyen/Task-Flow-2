@@ -109,7 +109,7 @@ nodes may enable the requester role, executor role, or both.
 - Participants may combine requester and executor roles depending on their runtime profile; receiving and handling results belongs to the requester role.
 - RabbitMQ command-line and JavaFX participants use explicit sanitized peer IDs as compatibility identifiers. `TASKFLOW_PEER_ID` provides a stable configured ID; otherwise the runtime generates a unique process-scoped fallback ID for local use.
 - Current RabbitMQ participant routes are keyed by peer ID; duplicate active participants with the same ID are an invalid deployment configuration because the broker cannot disambiguate ownership of the shared peer route.
-- When SQLite persistence is available, the coordinator records durable last-known peer metadata for peer ID, runtime type, transport, capabilities, heartbeat/disconnect times, status, and scheduling metric snapshots. Broker consumers, connections, and channels are not persisted.
+- The coordinator records durable last-known peer metadata in SQLite for peer ID, runtime type, transport, capabilities, heartbeat/disconnect times, status, and scheduling metric snapshots. Broker consumers, connections, and channels are not persisted.
 - Submitter paths use `ClientJobPlugin.buildPayloads(...)` for local input
   handling. Conversion submitters inline only files smaller than
   `TASKFLOW_MAX_INLINE_PAYLOAD_BYTES`; at or above the exclusive limit they

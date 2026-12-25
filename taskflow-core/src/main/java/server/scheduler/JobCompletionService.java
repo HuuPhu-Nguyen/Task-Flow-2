@@ -72,11 +72,7 @@ final class JobCompletionService {
 
     /** Fails a recovered job with the error that its failed task left in the database. */
     void failRecoveredJob(EmbarrassinglyParallelJob<?, ?> job) {
-        JobStateStore store = persistence.store();
-        List<JobStateStore.TaskAttemptRecord> attempts = store == null
-                ? List.of()
-                : store.loadTaskAttempts(job.getJobId());
-        String lastError = attempts.stream()
+        String lastError = persistence.store().loadTaskAttempts(job.getJobId()).stream()
                 .filter(attempt -> attempt.outcome() == JobStateStore.TaskAttemptOutcome.TERMINAL_FAILURE)
                 .map(JobStateStore.TaskAttemptRecord::failureReason)
                 .findFirst()
@@ -409,9 +405,6 @@ final class JobCompletionService {
             PendingJobCompletion completion,
             long completedAt) {
         JobStateStore store = persistence.store();
-        if (store == null) {
-            return JobStateStore.DurableTransitionOutcome.COMMITTED;
-        }
         String operation = completion.success ? "commitJobCompleted" : "commitJobFailed";
         JobStateStore.DurableTransitionOutcome outcome = completion.success
                 ? store.commitJobCompleted(

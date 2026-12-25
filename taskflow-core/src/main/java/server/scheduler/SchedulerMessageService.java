@@ -415,9 +415,6 @@ final class SchedulerMessageService {
                                                                   String requesterIdentityKey,
                                                                   String requestHash) {
         JobStateStore store = persistence.store();
-        if (store == null) {
-            return JobStateStore.JobSubmissionDecision.committed(job.getTaskType());
-        }
         JobStateStore.JobSubmissionDecision persisted = store.commitJobSubmission(
                 job.getJobId(),
                 job.getTaskType(),
@@ -444,29 +441,27 @@ final class SchedulerMessageService {
                                                                    String requesterTokenHash,
                                                                    String requesterIdentityKey,
                                                                    String requestHash) {
-        if (store != null) {
-            JobStateStore.JobSubmissionDecision durable = store.inspectJobSubmission(
-                    jobId,
-                    requesterTokenHash,
-                    requesterIdentityKey,
-                    requestHash
-            );
-            if (durable == null) {
-                return JobStateStore.JobSubmissionDecision.storageFailure();
+        JobStateStore.JobSubmissionDecision durable = store.inspectJobSubmission(
+                jobId,
+                requesterTokenHash,
+                requesterIdentityKey,
+                requestHash
+        );
+        if (durable == null) {
+            return JobStateStore.JobSubmissionDecision.storageFailure();
+        }
+        if (durable.outcome() != JobStateStore.JobSubmissionOutcome.NEW_SUBMISSION) {
+            if (durable.outcome() == JobStateStore.JobSubmissionOutcome.LEGACY_CONFLICT
+                    && state.hasActiveJob(jobId)
+                    && hasText(state.requestHash(jobId))) {
+                return classifyActiveSubmission(
+                        jobId,
+                        requesterTokenHash,
+                        requesterIdentityKey,
+                        requestHash
+                );
             }
-            if (durable.outcome() != JobStateStore.JobSubmissionOutcome.NEW_SUBMISSION) {
-                if (durable.outcome() == JobStateStore.JobSubmissionOutcome.LEGACY_CONFLICT
-                        && state.hasActiveJob(jobId)
-                        && hasText(state.requestHash(jobId))) {
-                    return classifyActiveSubmission(
-                            jobId,
-                            requesterTokenHash,
-                            requesterIdentityKey,
-                            requestHash
-                    );
-                }
-                return durable;
-            }
+            return durable;
         }
         if (state.hasActiveJob(jobId)) {
             return classifyActiveSubmission(
@@ -570,22 +565,20 @@ final class SchedulerMessageService {
             return;
         }
 
-        JobStateStore store = persistence.store();
-        if (store != null) {
-            Optional<JobStateStore.CompletedJobResultState> completedResult = store.loadCompletedJobResult(jobId);
-            if (completedResult.isPresent()) {
-                JobStateStore.CompletedJobResultState completed = completedResult.get();
-                sendRequestedJobResult(requesterNodeId, new JobResultMessage(
-                        "COORDINATOR",
-                        clock.now().toString(),
-                        completed.jobId(),
-                        completed.taskType(),
-                        true,
-                        completed.resultPayload(),
-                        completed.resultsByTaskId()
-                ));
-                return;
-            }
+        Optional<JobStateStore.CompletedJobResultState> completedResult =
+                persistence.store().loadCompletedJobResult(jobId);
+        if (completedResult.isPresent()) {
+            JobStateStore.CompletedJobResultState completed = completedResult.get();
+            sendRequestedJobResult(requesterNodeId, new JobResultMessage(
+                    "COORDINATOR",
+                    clock.now().toString(),
+                    completed.jobId(),
+                    completed.taskType(),
+                    true,
+                    completed.resultPayload(),
+                    completed.resultsByTaskId()
+            ));
+            return;
         }
 
         String status = value(decision.status());
@@ -676,21 +669,8 @@ final class SchedulerMessageService {
             return;
         }
 
-        JobStateStore store = persistence.store();
-        if (store == null) {
-            sendRequestedJobResult(requesterId, new JobResultMessage(
-                    "COORDINATOR",
-                    clock.now().toString(),
-                    jobId,
-                    "",
-                    false,
-                    List.of(),
-                    "Completed job result is unavailable because persistence is disabled."
-            ));
-            return;
-        }
-
-        Optional<JobStateStore.CompletedJobResultState> result = store.loadCompletedJobResult(jobId);
+        Optional<JobStateStore.CompletedJobResultState> result =
+                persistence.store().loadCompletedJobResult(jobId);
         if (result.isPresent()) {
             JobStateStore.CompletedJobResultState completed = result.get();
             if (!authorizeJobResultRequest(

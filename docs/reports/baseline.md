@@ -7,7 +7,9 @@ verification entry points reported a clean worktree at that revision.
 This is a lightweight scheduler ceiling, not a production-capacity claim. It
 uses the real `TaskScheduler`, mailbox, registry, task model, and result
 handling, but uses in-process synthetic executor participants with no SQLite,
-RabbitMQ, network serialization, or object storage in the measured path.
+RabbitMQ, network serialization, or object storage in the measured path. Later
+revisions of the experiment keep job state in an in-memory test store, because
+the scheduler no longer runs without a store.
 
 ## Reproduce the baseline
 

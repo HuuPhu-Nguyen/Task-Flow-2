@@ -62,7 +62,7 @@ class LeaseServiceBatchTest {
             );
         }
         SchedulerEventLog events = new SchedulerEventLog(clock, "COORDINATOR_TEST");
-        SchedulerPersistence persistence = new SchedulerPersistence(null, events);
+        SchedulerPersistence persistence = new SchedulerPersistence(new InMemoryJobStateStore(), events);
         SchedulerMetrics metrics = new SchedulerMetrics();
         RejectingOutput output = new RejectingOutput();
         JobCompletionService completions = new JobCompletionService(

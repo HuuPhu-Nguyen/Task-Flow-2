@@ -96,7 +96,13 @@ public class BaselineSchedulerExperiment {
                 maxConcurrentTasksPerWorker,
                 workUnits
         );
-        TaskScheduler scheduler = new TaskScheduler(mailbox, registry, null, output, config);
+        TaskScheduler scheduler = new TaskScheduler(
+                mailbox,
+                registry,
+                new InMemoryJobStateStore(),
+                output,
+                config
+        );
         Thread schedulerThread = Thread.ofPlatform()
                 .name("baseline-scheduler")
                 .daemon(true)
@@ -164,7 +170,7 @@ public class BaselineSchedulerExperiment {
                     "maxHeapBytes=" + Runtime.getRuntime().maxMemory(),
                     "availableProcessors=" + Runtime.getRuntime().availableProcessors(),
                     "javaVersion=" + System.getProperty("java.version"),
-                    "persistence=none",
+                    "persistence=in-memory",
                     "transport=in-process",
                     "assignmentDistribution=" + formatDistribution(measuredDistribution)
             ));

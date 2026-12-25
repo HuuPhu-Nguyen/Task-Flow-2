@@ -30,10 +30,10 @@ Task-attempt outcomes such as `RUNNING`, `SUCCEEDED`, `RETRY_SCHEDULED`,
 task states. Likewise, pending/published outbox rows are effect-delivery state,
 not job or task state.
 
-When SQLite is enabled, its conditional transaction is authoritative and
-`TaskUnit` is the scheduler's in-memory projection. The persistence-disabled
-fallback has only the projection and immediate broker effects; it does not
-satisfy durable-acceptance or transactional-outbound-intent claims.
+The state store's conditional transaction is authoritative, and `TaskUnit` is
+the scheduler's in-memory projection. The scheduler cannot be built without a
+store. The coordinator uses SQLite; only scheduler tests use an in-memory test
+store, which satisfies no durability claim.
 
 ## Lifecycle Overview
 
@@ -439,7 +439,7 @@ terminalize an `ASSIGNED` task; that assigned branch is T4b with attempt outcome
 - **Metrics/events:** active-job gauge increments and `job_started` is emitted
   with the accepted plugin's `retry_safety` declaration.
 - **Forbidden transitions:** no accepted response, active projection, or task
-  dispatch may precede successful durable creation when SQLite is enabled.
+  dispatch may precede successful durable creation.
 
 `commitJobSubmission(...)` is the only store operation that creates jobs and
 tasks. It stores the job and all its tasks in one transaction.

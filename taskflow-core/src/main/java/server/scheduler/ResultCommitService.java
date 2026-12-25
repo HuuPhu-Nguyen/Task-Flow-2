@@ -223,23 +223,16 @@ final class ResultCommitService {
                 ? job.prepareTaskResult(result.getResultPayload())
                 : null;
 
-        JobStateStore.ResultCommitOutcome commitOutcome;
         JobStateStore store = persistence.store();
-        if (store == null) {
-            commitOutcome = decision.accepted()
-                    ? JobStateStore.ResultCommitOutcome.COMMITTED
-                    : JobStateStore.ResultCommitOutcome.STALE_ASSIGNMENT;
-        } else {
-            commitOutcome = store.commitTaskResult(
-                    task.getTaskId(),
-                    result.getAttemptNumber(),
-                    result.getAssignmentId(),
-                    envelope.fromNodeId(),
-                    completedAt,
-                    durationMs,
-                    result.getResultPayload()
-            );
-        }
+        JobStateStore.ResultCommitOutcome commitOutcome = store.commitTaskResult(
+                task.getTaskId(),
+                result.getAttemptNumber(),
+                result.getAssignmentId(),
+                envelope.fromNodeId(),
+                completedAt,
+                durationMs,
+                result.getResultPayload()
+        );
         if (commitOutcome == null) {
             commitOutcome = JobStateStore.ResultCommitOutcome.STORAGE_FAILURE;
         }

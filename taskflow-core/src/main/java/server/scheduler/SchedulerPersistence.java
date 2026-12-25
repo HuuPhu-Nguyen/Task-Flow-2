@@ -3,21 +3,19 @@ package server.scheduler;
 import server.db.JobStateStore;
 import server.job.TaskUnit;
 
+import java.util.Objects;
+
 final class SchedulerPersistence {
     private final JobStateStore store;
     private final SchedulerEventLog events;
 
     SchedulerPersistence(JobStateStore store, SchedulerEventLog events) {
-        this.store = store;
+        this.store = Objects.requireNonNull(store, "store");
         this.events = events;
     }
 
     JobStateStore store() {
         return store;
-    }
-
-    boolean enabled() {
-        return store != null;
     }
 
     boolean record(String operation, String jobId, String taskId, boolean success) {

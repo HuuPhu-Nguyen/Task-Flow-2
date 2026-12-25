@@ -25,7 +25,7 @@ class JobCompletionServiceBatchTest {
         RejectingOutput output = new RejectingOutput();
         SchedulerState state = new SchedulerState(config);
         SchedulerEventLog events = new SchedulerEventLog(clock, "COORDINATOR_TEST");
-        SchedulerPersistence persistence = new SchedulerPersistence(null, events);
+        SchedulerPersistence persistence = new SchedulerPersistence(new InMemoryJobStateStore(), events);
         JobCompletionService completions = new JobCompletionService(
                 state,
                 new InMemoryPeerRegistry(),

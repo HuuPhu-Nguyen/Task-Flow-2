@@ -47,7 +47,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 new InMemoryPeerRegistry(),
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -86,7 +86,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 new InMemoryPeerRegistry(),
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -124,7 +124,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 new InMemoryPeerRegistry(),
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -164,7 +164,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 new InMemoryPeerRegistry(),
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -214,7 +214,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 new InMemoryPeerRegistry(),
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -252,7 +252,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 new InMemoryPeerRegistry(),
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -295,7 +295,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 new InMemoryPeerRegistry(),
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -337,7 +337,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 registry,
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -381,7 +381,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 new InMemoryPeerRegistry(),
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -421,7 +421,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 new InMemoryPeerRegistry(),
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -460,7 +460,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 new InMemoryPeerRegistry(),
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -499,7 +499,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 registry,
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -539,7 +539,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 registry,
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -585,7 +585,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 new InMemoryPeerRegistry(),
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -625,7 +625,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 new InMemoryPeerRegistry(),
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -662,7 +662,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 registry,
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -704,7 +704,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 registry,
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -746,7 +746,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 registry,
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -801,7 +801,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 registry,
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );
@@ -873,7 +873,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 registry,
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 config,
                 clock,
@@ -928,7 +928,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 registry,
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 config,
                 clock,
@@ -1006,7 +1006,13 @@ class TaskSchedulerFailureTest {
         ));
         MultiAssignmentOutput output = new MultiAssignmentOutput();
         SchedulerConfig config = SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_MAX_TASK_RETRIES", "1"));
-        TaskScheduler scheduler = new TaskScheduler(mailbox, registry, null, output, config);
+        TaskScheduler scheduler = new TaskScheduler(
+                mailbox,
+                registry,
+                new InMemoryJobStateStore(),
+                output,
+                config
+        );
         Thread schedulerThread = new Thread(scheduler, "scheduler-peer-disconnect-failure-test");
         schedulerThread.start();
 
@@ -1059,7 +1065,13 @@ class TaskSchedulerFailureTest {
         registry.register(peer.getNodeId(), peer);
         TaskCapturingOutput output = new TaskCapturingOutput();
         SchedulerConfig config = SchedulerConfig.fromEnvironment(Map.of("TASKFLOW_MAX_TASK_RETRIES", "1"));
-        TaskScheduler scheduler = new TaskScheduler(mailbox, registry, null, output, config);
+        TaskScheduler scheduler = new TaskScheduler(
+                mailbox,
+                registry,
+                new InMemoryJobStateStore(),
+                output,
+                config
+        );
         Thread schedulerThread = new Thread(scheduler, "scheduler-terminal-failure-test");
         schedulerThread.start();
 
@@ -1099,7 +1111,13 @@ class TaskSchedulerFailureTest {
         PeerInfo peer = new PeerInfo("peer-1", config, List.of("TEST_TASK"));
         registry.register(peer.getNodeId(), peer);
         MultiAssignmentOutput output = new MultiAssignmentOutput();
-        TaskScheduler scheduler = new TaskScheduler(mailbox, registry, null, output, config);
+        TaskScheduler scheduler = new TaskScheduler(
+                mailbox,
+                registry,
+                new InMemoryJobStateStore(),
+                output,
+                config
+        );
         Thread schedulerThread = new Thread(scheduler, "scheduler-integrity-failure-test");
         schedulerThread.start();
 
@@ -1161,7 +1179,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 registry,
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 config,
                 clock,
@@ -1212,7 +1230,7 @@ class TaskSchedulerFailureTest {
         TaskScheduler scheduler = new TaskScheduler(
                 mailbox,
                 registry,
-                null,
+                new InMemoryJobStateStore(),
                 output,
                 SchedulerConfig.defaults()
         );

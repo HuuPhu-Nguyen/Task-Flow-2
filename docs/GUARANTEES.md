@@ -175,9 +175,9 @@ and the [100,000-task correctness-chaos report](reports/correctness-chaos.md).
   connection loss, consumer death, negative acknowledgement, or an
   acknowledgement crash window.
 - Coordinator-originated RabbitMQ `TASK_ASSIGN` and terminal `JOB_RESULT`
-  messages use the SQLite outbox when persistence is enabled. Publication may be
-  repeated if RabbitMQ accepted a message but the coordinator crashed before
-  recording the row as published.
+  messages use the SQLite outbox. Publication may be repeated if RabbitMQ
+  accepted a message but the coordinator crashed before recording the row as
+  published.
 - A confirmed publish establishes broker acceptance, not consumer processing
   and not exactly-once delivery.
 - All results of a job travel in one message. Results above

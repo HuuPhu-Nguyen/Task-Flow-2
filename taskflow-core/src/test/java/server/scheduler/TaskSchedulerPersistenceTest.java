@@ -52,9 +52,26 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TaskSchedulerPersistenceTest {
+
+    @Test
+    void schedulerCannotBeBuiltWithoutAStore() {
+        NullPointerException refused = assertThrows(
+                NullPointerException.class,
+                () -> new TaskScheduler(
+                        new LinkedBlockingQueue<>(),
+                        new InMemoryPeerRegistry(),
+                        null,
+                        new TaskCapturingOutput(),
+                        SchedulerConfig.defaults()
+                )
+        );
+
+        assertEquals("db", refused.getMessage());
+    }
 
     @Test
     void activeJobAdmissionRejectionPerformsNoSecondDurableCommit() throws Exception {

@@ -124,6 +124,7 @@ public class TaskScheduler implements Runnable {
                          BooleanSupplier newJobAcceptanceAllowed) {
         BlockingQueue<MessageEnvelope> checkedMailbox = Objects.requireNonNull(mailbox, "mailbox");
         PeerRegistry checkedRegistry = Objects.requireNonNull(registry, "registry");
+        JobStateStore checkedStore = Objects.requireNonNull(db, "db");
         SchedulerOutput checkedOutput = Objects.requireNonNull(output, "output");
         SchedulerConfig effectiveConfig = config == null ? SchedulerConfig.defaults() : config;
         TaskFlowClock checkedClock = Objects.requireNonNull(clock, "clock");
@@ -145,7 +146,7 @@ public class TaskScheduler implements Runnable {
                 checkedClock,
                 events
         );
-        SchedulerPersistence persistence = new SchedulerPersistence(db, events);
+        SchedulerPersistence persistence = new SchedulerPersistence(checkedStore, events);
         SchedulerOutboxService outbox = new SchedulerOutboxService(
                 persistence,
                 checkedOutput,

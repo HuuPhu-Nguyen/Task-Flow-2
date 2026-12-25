@@ -377,7 +377,7 @@ class SchedulerAdmissionTest {
             scheduler = new TaskScheduler(
                     mailbox,
                     new InMemoryPeerRegistry(),
-                    null,
+                    new InMemoryJobStateStore(),
                     output,
                     config,
                     server.runtime.SystemTaskFlowClock.INSTANCE,
