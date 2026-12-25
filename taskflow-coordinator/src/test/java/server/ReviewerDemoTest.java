@@ -97,6 +97,8 @@ class ReviewerDemoTest {
     private static final long STARTED_AT = 1_767_225_600_000L;
     private static final long LEASE_MILLIS = 1_000L;
     private static final long DEMO_LIMIT_NANOS = Duration.ofMinutes(5).toNanos();
+    /** Slow computers need more than Testcontainers' default of 60 seconds. */
+    private static final Duration CONTAINER_START_LIMIT = Duration.ofMinutes(5);
     private static final long DELIVERY_TIMEOUT_SECONDS = 15L;
 
     @TempDir
@@ -111,8 +113,10 @@ class ReviewerDemoTest {
 
         RabbitMQContainer rabbit = new RabbitMQContainer(RABBITMQ_IMAGE)
                 .withAdminUser("taskflow")
-                .withAdminPassword("taskflow-reviewer");
-        MinIOContainer minio = new MinIOContainer(MINIO_IMAGE);
+                .withAdminPassword("taskflow-reviewer")
+                .withStartupTimeout(CONTAINER_START_LIMIT);
+        MinIOContainer minio = new MinIOContainer(MINIO_IMAGE)
+                .withStartupTimeout(CONTAINER_START_LIMIT);
         RabbitMqTransport coordinatorTransport = null;
         RabbitMqTransport replacementCoordinatorTransport = null;
         RabbitMqTransport workerATransport = null;
