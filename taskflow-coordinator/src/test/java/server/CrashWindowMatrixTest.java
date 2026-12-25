@@ -709,10 +709,13 @@ class CrashWindowMatrixTest {
                     StandardWatchEventKinds.ENTRY_MODIFY
             );
             process = builder.start();
-            awaitFailpointSignal(context, process, watchService);
+            try {
+                awaitFailpointSignal(context, process, watchService);
+            } finally {
+                process.destroyForcibly();
+            }
         }
 
-        process.destroyForcibly();
         assertTrue(
                 process.waitFor(10L, TimeUnit.SECONDS),
                 "Child JVM did not terminate after destroyForcibly; pid="
@@ -732,12 +735,13 @@ class CrashWindowMatrixTest {
     ) throws Exception {
         long deadline = System.nanoTime()
                 + TimeUnit.SECONDS.toNanos(PROCESS_SIGNAL_TIMEOUT_SECONDS);
+        String signal = "";
         while (true) {
+            // The file can exist a moment before its text does.
             if (Files.exists(context.signal())) {
-                assertEquals(
-                        context.failpoint().name(),
-                        Files.readString(context.signal(), StandardCharsets.UTF_8)
-                );
+                signal = Files.readString(context.signal(), StandardCharsets.UTF_8);
+            }
+            if (signal.equals(context.failpoint().name())) {
                 return;
             }
             if (!process.isAlive()) {
@@ -751,10 +755,10 @@ class CrashWindowMatrixTest {
             }
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0L) {
-                process.destroyForcibly();
                 fail(
                         "Timed out waiting for failpoint "
                                 + context.failpoint()
+                                + "; signal file text='" + signal + "'"
                                 + "; pid=" + process.pid()
                                 + System.lineSeparator()
                                 + childLog(context)
