@@ -562,6 +562,10 @@ Each state-changing branch in current production code maps to exactly one ID
 below. A method appears more than once only when distinct guarded branches have
 different transition IDs.
 
+`DatabaseManager` is the public SQLite store. It takes the lock, calls the
+package-private classes named below, and contains no state-changing SQL itself.
+"Called by" names its public method.
+
 | Mutation site or branch | Transition ID |
 |---|---|
 | [`TaskUnit`](../taskflow-spi/src/main/java/server/job/TaskUnit.java) field/constructor initialization | T0 |
@@ -602,37 +606,37 @@ different transition IDs.
 | `RecoveryService.restoreJobs(...)` all-completed branch | J1 orchestration |
 | `RecoveryService.restoreJobs(...)` terminal-failure branch | J2 orchestration |
 | `JobCompletionService.abandonIfResultDeliveryExhausted(...)` | delivery-state cleanup after already committed J1/J2; no lifecycle edge |
-| [`DatabaseManager.commitJobSubmission(...)`](../taskflow-persistence-sqlite/src/main/java/server/db/DatabaseManager.java) job row | J0 |
-| `DatabaseManager.commitJobSubmission(...)` task rows | T0 |
-| `DatabaseManager.commitTaskAssignment(...)` / `markTaskAssignedInCurrentTransaction(...)` | T1 |
-| `DatabaseManager.commitTaskAssignmentAndEnqueueBrokerOutbox(...)` / `createTaskAssignmentAndEnqueueBrokerOutbox(...)` | T1 plus assignment outbox intent |
-| `DatabaseManager.extendTaskLease(...)` | lease extension; no lifecycle edge |
-| `DatabaseManager.commitTaskResult(...)` | T2, plus atomic `RUNNING -> FINALIZING` intent when the complete result set commits |
-| `DatabaseManager.commitAssignedTaskFailure(...)` retry/dispatch branch | T3 |
-| `DatabaseManager.commitAssignedTaskFailure(...)` terminal branch | T4a |
-| `DatabaseManager.markTaskFailedInCurrentTransaction(...)` from assigned with `JOB_FAILED` | T4b |
-| `DatabaseManager.markTaskFailedInCurrentTransaction(...)` from pending | T5 |
-| `DatabaseManager.commitJobCompleted(...)` / `markJobCompletedInCurrentTransaction(...)` | J1 |
-| `DatabaseManager.commitJobCompletedAndEnqueueBrokerOutbox(...)` / `markJobCompletedAndEnqueueBrokerOutbox(...)` | J1 plus final-result outbox intent |
-| `DatabaseManager.commitJobFailed(...)` task branches | T4b/T5 atomically with J2 |
-| `DatabaseManager.commitJobFailed(...)` job branch | J2 |
-| `DatabaseManager.commitJobFailedAndEnqueueBrokerOutbox(...)` / `markJobFailedAndEnqueueBrokerOutbox(...)` task branches | T4b/T5 atomically with J2 and outbox intent |
-| `DatabaseManager.commitJobFailedAndEnqueueBrokerOutbox(...)` / `markJobFailedAndEnqueueBrokerOutbox(...)` job branch | J2 plus final-result outbox intent |
-| `DatabaseManager.markRunningJobFailedOnStartup(...)` assigned-task branch | T4b |
-| `DatabaseManager.markRunningJobFailedOnStartup(...)` pending-task branch | T5 |
-| `DatabaseManager.markRunningJobFailedOnStartup(...)` job branch | J2 |
-| `DatabaseManager.migrateFinalizationIntentSchema()` | schema-v10 repair from fully result-bearing `RUNNING` to `FINALIZING`; no task lifecycle edge |
-| `DatabaseManager.resetTaskForResume(...)` from assigned | T3 |
-| `DatabaseManager.resetTaskForResume(...)` from pending | R1 |
-| `DatabaseManager.releaseExpiredTaskLeaseForResume(...)` | T3 |
+| [`JobSubmissionTransaction.commitSubmission(...)`](../taskflow-persistence-sqlite/src/main/java/server/db/JobSubmissionTransaction.java) job row, called by `commitJobSubmission(...)` | J0 |
+| `JobSubmissionTransaction.commitSubmission(...)` task rows | T0 |
+| [`TaskAssignmentTransaction.commitAssignment(...)`](../taskflow-persistence-sqlite/src/main/java/server/db/TaskAssignmentTransaction.java), called by `commitTaskAssignment(...)` | T1 |
+| `TaskAssignmentTransaction.commitAssignmentWithMessage(...)`, called by `commitTaskAssignmentAndEnqueueBrokerOutbox(...)` | T1 plus assignment outbox intent |
+| `TaskAssignmentTransaction.extendLease(...)`, called by `extendTaskLease(...)` | lease extension; no lifecycle edge |
+| [`TaskResultTransaction.commitResult(...)`](../taskflow-persistence-sqlite/src/main/java/server/db/TaskResultTransaction.java), called by `commitTaskResult(...)` | T2, plus atomic `RUNNING -> FINALIZING` intent when the complete result set commits |
+| [`TaskFailureTransaction.commitAssignedFailure(...)`](../taskflow-persistence-sqlite/src/main/java/server/db/TaskFailureTransaction.java) retry/dispatch branch, called by `commitAssignedTaskFailure(...)` | T3 |
+| `TaskFailureTransaction.commitAssignedFailure(...)` terminal branch | T4a |
+| [`JobCompletionTransaction.commitCompleted(...)`](../taskflow-persistence-sqlite/src/main/java/server/db/JobCompletionTransaction.java), called by `commitJobCompleted(...)` | J1 |
+| `JobCompletionTransaction.commitCompletedWithMessage(...)`, called by `commitJobCompletedAndEnqueueBrokerOutbox(...)` | J1 plus final-result outbox intent |
+| [`TaskTable.markFailed(...)`](../taskflow-persistence-sqlite/src/main/java/server/db/TaskTable.java) from assigned with `JOB_FAILED` | T4b |
+| `TaskTable.markFailed(...)` from pending | T5 |
+| `JobCompletionTransaction.commitFailed(...)` task branches, called by `commitJobFailed(...)` | T4b/T5 atomically with J2 |
+| `JobCompletionTransaction.commitFailed(...)` job branch | J2 |
+| `JobCompletionTransaction.commitFailedWithMessage(...)` task branches, called by `commitJobFailedAndEnqueueBrokerOutbox(...)` | T4b/T5 atomically with J2 and outbox intent |
+| `JobCompletionTransaction.commitFailedWithMessage(...)` job branch | J2 plus final-result outbox intent |
+| [`StartupRecoveryTransaction.failRunningJob(...)`](../taskflow-persistence-sqlite/src/main/java/server/db/StartupRecoveryTransaction.java) assigned-task branch, called by `markRunningJobFailedOnStartup(...)` | T4b |
+| `StartupRecoveryTransaction.failRunningJob(...)` pending-task branch | T5 |
+| `StartupRecoveryTransaction.failRunningJob(...)` job branch | J2 |
+| `StartupRecoveryTransaction.resetTask(...)` from assigned, called by `resetTaskForResume(...)` | T3 |
+| `StartupRecoveryTransaction.resetTask(...)` from pending | R1 |
+| `StartupRecoveryTransaction.releaseExpiredLease(...)`, called by `releaseExpiredTaskLeaseForResume(...)` | T3 |
 | [`CoordinatorStartupRecovery.restoreJob(...)`](../taskflow-coordinator/src/main/java/server/CoordinatorStartupRecovery.java) object restoration | H1 |
 | `CoordinatorStartupRecovery.restoreJob(...)` expired/incomplete assignment decisions | T3 |
 | `CoordinatorStartupRecovery.restoreJob(...)` pending normalization | R1 |
 | `CoordinatorStartupRecovery.recoverPersistedJobs(...)` non-resumable assigned-task cleanup | T4b |
 | `CoordinatorStartupRecovery.recoverPersistedJobs(...)` non-resumable pending-task cleanup | T5 |
 | `CoordinatorStartupRecovery.recoverPersistedJobs(...)` non-resumable job cleanup | J2 |
-| `DatabaseManager.migrateTasksTableToForeignKey()` state copy | representation migration, no lifecycle edge |
-| `DatabaseManager.deleteOldestFinishedJob(...)` | deletion of a `COMPLETED` or `FAILED` job with its tasks and attempts after the retention time; no lifecycle edge |
+| [`SqliteSchema.migrateFinalizationIntentSchema()`](../taskflow-persistence-sqlite/src/main/java/server/db/SqliteSchema.java) | schema-v10 repair from fully result-bearing `RUNNING` to `FINALIZING`; no task lifecycle edge |
+| `SqliteSchema.migrateTasksTableToForeignKey()` state copy | representation migration, no lifecycle edge |
+| [`JobTable.deleteOldestFinished(...)`](../taskflow-persistence-sqlite/src/main/java/server/db/JobTable.java), called by `deleteOldestFinishedJob(...)` | deletion of a `COMPLETED` or `FAILED` job with its tasks and attempts after the retention time; no lifecycle edge |
 
 The ledger's combined cells explicitly name their guard. For example, the
 non-outbox assignment branch crosses T1 once; only a later guarded failure crosses

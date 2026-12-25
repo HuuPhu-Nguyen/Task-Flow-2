@@ -217,7 +217,7 @@ class HistoryRetentionTest {
         assertEquals(1, outboxIds().size());
         assertTrue(queryPlan("SELECT job_id FROM jobs WHERE status IN ('COMPLETED', 'FAILED') "
                 + "AND completed_at < 5 ORDER BY completed_at LIMIT 1").contains("idx_jobs_finished"));
-        String messagePlan = queryPlan(DatabaseManager.DELETE_OLD_MESSAGES_SQL.replace("?", "5"));
+        String messagePlan = queryPlan(BrokerOutboxTable.DELETE_OLD_MESSAGES_SQL.replace("?", "5"));
         assertTrue(messagePlan.contains("idx_broker_outbox_published (published_at<?)"), messagePlan);
         assertTrue(messagePlan.contains("idx_broker_outbox_pending (created_at<?)"), messagePlan);
     }

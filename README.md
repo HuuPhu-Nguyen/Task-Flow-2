@@ -43,7 +43,7 @@ hard.
 **A slow executor answers after its task went to someone else.** Every assignment
 gets a new ID and attempt number, and a result must match both. The rule is one
 conditional update in SQLite, shortened here from
-[`commitTaskResult`](taskflow-persistence-sqlite/src/main/java/server/db/DatabaseManager.java):
+[`TaskResultTransaction`](taskflow-persistence-sqlite/src/main/java/server/db/TaskResultTransaction.java):
 
 ```sql
 UPDATE tasks SET status = 'COMPLETED', result_payload_json = ?

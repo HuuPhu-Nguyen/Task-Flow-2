@@ -266,6 +266,32 @@ class DatabaseManagerTest {
     }
 
     @Test
+    void unexpectedErrorWhileStoringTasksRollsBackWholeSubmission() throws Exception {
+        Path dbPath = tempDir.resolve("taskflow-submission-unexpected-error.db");
+        try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> db.commitJobSubmission(
+                            "unwritable-job",
+                            "TEST_TASK",
+                            "requester",
+                            RequesterTokens.hashToken("owner-token"),
+                            "owner-key",
+                            "v1:unwritable",
+                            "",
+                            List.of(
+                                    new JobStateStore.TaskStartupState("unwritable-job-task-0", "payload"),
+                                    new JobStateStore.TaskStartupState("unwritable-job-task-1", Double.NaN)
+                            )
+                    )
+            );
+
+            assertTrue(db.getJobHistory().isEmpty());
+            assertTrue(db.getTasksForJob("unwritable-job").isEmpty());
+        }
+    }
+
+    @Test
     void taskAssignmentStorageFaultPreservesPendingStateAndReplayIsTyped() throws Exception {
         Path dbPath = tempDir.resolve("taskflow-assignment-storage-fault.db");
         try (DatabaseManager db = new DatabaseManager(dbPath.toString())) {
