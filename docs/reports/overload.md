@@ -39,19 +39,19 @@ criteria, and recovery state, and creates and re-verifies a SHA-256 manifest.
 `-Calibration` and its optional `-AllowDirty` switch exist only for harness
 development. Calibration values are not report-grade evidence.
 
-Generated raw evidence is intentionally ignored under
-`target/overload/report/`; rerunning the command regenerates these links:
+The raw files are not in this repository, because Git ignores `target/`.
+Rerunning the command writes new ones to `target/overload/report/`:
 
-- [run identity and environment](../../target/overload/report/environment.properties);
-- [experiment configuration](../../target/overload/report/run/configuration.properties);
-- [metrics](../../target/overload/report/run/metrics.properties);
-- [durable audit](../../target/overload/report/run/audit.properties);
-- [retained-heap samples](../../target/overload/report/run/heap-samples.csv);
-- [assignment generations](../../target/overload/report/run/assignments.csv);
-- [protocol response classifications](../../target/overload/report/run/responses.csv);
-- [schema-v14 SQLite evidence](../../target/overload/report/run/overload.db);
-- [complete Maven output](../../target/overload/report/overload.maven.log);
-- [raw-file SHA-256 manifest](../../target/overload/report/checksums.sha256).
+- `environment.properties`: run identity and environment;
+- `run/configuration.properties`: experiment configuration;
+- `run/metrics.properties`: metrics;
+- `run/audit.properties`: durable audit;
+- `run/heap-samples.csv`: retained-heap samples;
+- `run/assignments.csv`: assignment generations;
+- `run/responses.csv`: protocol response classifications;
+- `run/overload.db`: schema-v14 SQLite evidence;
+- `overload.maven.log`: complete Maven output;
+- `checksums.sha256`: raw-file SHA-256 manifest.
 
 The report bundle contained nine checksummed files. Independent recalculation
 matched every entry. The manifest file itself had SHA-256

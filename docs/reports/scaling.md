@@ -41,16 +41,15 @@ checksums.
 `-Calibration` and its optional `-AllowDirty` switch exist only for developing
 the harness. Their results are not report-grade evidence.
 
-Generated raw evidence is intentionally ignored under `target/scaling/`;
-rerunning the command regenerates these links:
+The raw files are not in this repository, because Git ignores `target/`.
+Rerunning the command writes new ones to `target/scaling/`:
 
-- [matrix and calculated efficiency](../../target/scaling/matrix.csv);
-- [generated run summary](../../target/scaling/summary.md);
-- [run identity and wrapper inputs](../../target/scaling/run.properties);
-- [machine, JVM, Maven, and Docker profile](../../target/scaling/environment.txt);
-- [raw-file SHA-256 manifest](../../target/scaling/checksums.sha256);
-- one-, two-, four-, and eight-worker
-  [point directories](../../target/scaling/), each containing configuration
+- `matrix.csv`: matrix and calculated efficiency;
+- `summary.md`: generated run summary;
+- `run.properties`: run identity and wrapper inputs;
+- `environment.txt`: machine, JVM, Maven, and Docker profile;
+- `checksums.sha256`: raw-file SHA-256 manifest;
+- one-, two-, four-, and eight-worker point directories, each containing configuration
   and metrics properties, 10,000 task-latency rows, SQLite write samples,
   resource samples, worker metrics and lifecycle evidence, and the audited
   SQLite database;

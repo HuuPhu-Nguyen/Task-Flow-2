@@ -40,27 +40,24 @@ re-verifies a SHA-256 manifest.
 `-Calibration` and its optional `-AllowDirty` switch exist only for harness
 development. Calibration values are not report-grade evidence.
 
-Generated raw evidence is intentionally ignored under
-`target/recovery/report/`; rerunning the command regenerates these links:
+The raw files are not in this repository, because Git ignores `target/`.
+Rerunning the command writes new ones to `target/recovery/report/`:
 
-- [generated summary](../../target/recovery/report/summary.md);
-- [run identity and fixed inputs](../../target/recovery/report/run.properties);
-- [machine, JVM, Maven, Docker, and image profile](../../target/recovery/report/environment.txt);
-- [metrics](../../target/recovery/report/run/metrics.properties) and
-  [durable audit](../../target/recovery/report/run/audit.properties);
-- [experiment configuration](../../target/recovery/report/run/configuration.properties);
-- [lease assignment timeline](../../target/recovery/report/run/lease-assignments.csv);
-- [coordinator-restart](../../target/recovery/report/run/coordinator-restart.properties),
-  [10,000-task](../../target/recovery/report/run/persisted-10000.properties),
-  and
-  [100,000-task](../../target/recovery/report/run/persisted-100000.properties)
-  recovery sidecars and their adjacent SQLite databases;
-- [outbox delivery identities](../../target/recovery/report/run/outbox-deliveries.txt)
-  and the `outbox-replay.db` and `rabbitmq-restart.db` durable records;
-- [orphan object identities](../../target/recovery/report/run/orphan-object-keys.txt)
-  and the `orphan-cleanup.db` durable retry record;
-- [complete Maven output](../../target/recovery/report/recovery.maven.log);
-- [raw-file SHA-256 manifest](../../target/recovery/report/checksums.sha256).
+- `summary.md`: generated summary;
+- `run.properties`: run identity and fixed inputs;
+- `environment.txt`: machine, JVM, Maven, Docker, and image profile;
+- `run/metrics.properties` and `run/audit.properties`: metrics and durable audit;
+- `run/configuration.properties`: experiment configuration;
+- `run/lease-assignments.csv`: lease assignment timeline;
+- `run/coordinator-restart.properties`, `run/persisted-10000.properties`, and
+  `run/persisted-100000.properties`: recovery sidecars, next to their SQLite
+  databases;
+- `run/outbox-deliveries.txt`: outbox delivery identities, next to the
+  `outbox-replay.db` and `rabbitmq-restart.db` durable records;
+- `run/orphan-object-keys.txt`: orphan object identities, next to the
+  `orphan-cleanup.db` durable retry record;
+- `recovery.maven.log`: complete Maven output;
+- `checksums.sha256`: raw-file SHA-256 manifest.
 
 The report bundle contained 21 checksummed files. Independent recalculation
 matched every entry. The manifest file itself had SHA-256

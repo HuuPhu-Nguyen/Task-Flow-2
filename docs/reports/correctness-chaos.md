@@ -33,18 +33,18 @@ outside the normal unit-test job, validates the final audit and required event
 markers, and records SHA-256 checksums. Development-only `-Calibration` and
 `-AllowDirty` runs are not report-grade evidence.
 
-Generated raw evidence is intentionally ignored under
-`target/correctness-chaos/`; rerunning the command regenerates these links:
+The raw files are not in this repository, because Git ignores `target/`.
+Rerunning the command writes new ones to `target/correctness-chaos/`:
 
-- [run identity and wrapper inputs](../../target/correctness-chaos/run.properties);
-- [experiment configuration](../../target/correctness-chaos/configuration.properties);
-- [final invariant audit](../../target/correctness-chaos/audit.properties);
-- [structured fault/event log](../../target/correctness-chaos/events.jsonl);
-- [audited SQLite database](../../target/correctness-chaos/correctness-chaos.db);
-- [machine, JVM, Maven, and Docker profile](../../target/correctness-chaos/environment.txt);
-- [complete Maven output](../../target/correctness-chaos/maven.log);
-- [generated summary](../../target/correctness-chaos/summary.md);
-- [raw-file SHA-256 manifest](../../target/correctness-chaos/checksums.sha256).
+- `run.properties`: run identity and wrapper inputs;
+- `configuration.properties`: experiment configuration;
+- `audit.properties`: final invariant audit;
+- `events.jsonl`: structured fault/event log;
+- `correctness-chaos.db`: audited SQLite database;
+- `environment.txt`: machine, JVM, Maven, and Docker profile;
+- `maven.log`: complete Maven output;
+- `summary.md`: generated summary;
+- `checksums.sha256`: raw-file SHA-256 manifest.
 
 ## Tested revision and environment
 
