@@ -6,7 +6,7 @@ repair failed messages.
 
 The commands are for PowerShell and start in the repository root. You need Java
 21 or newer, Git, and a running Docker Engine for RabbitMQ. On Linux and macOS,
-write `bash ./mvnw` instead of `.\mvnw.cmd`.
+write `./mvnw` instead of `.\mvnw.cmd`.
 
 ## One command on Windows
 
