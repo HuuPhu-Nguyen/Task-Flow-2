@@ -9,14 +9,13 @@ services:
       RABBITMQ_DEFAULT_USER: guest
       RABBITMQ_DEFAULT_PASS: guest
     healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_listener 5672",
-        ]
+      # Only opens a connection. On a slow computer, rabbitmq-diagnostics takes too
+      # long, and it can create RabbitMQ's cookie file with the wrong owner.
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/5672"]
       interval: 5s
       timeout: 5s
       retries: 12
+      start_period: 60s
 
   minio:
     # MinIO withdrew its public images. Silo is a maintained, compatible fork.
